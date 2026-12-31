@@ -92,4 +92,6 @@ export function toSolid(pos) { // returns {m, repaired, lost}
   for (const c of cav) m = m.subtract(c);
   return { m, repaired: true, lost: lost / (T.length / 3) };
 }
+// Turns an inside-out body right side out.
+export const invert = m => { const g = m.getMesh(); return new MF(new MF._Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: Uint32Array.from(flip(g.triVerts)) })); };
 export const sizeOf = m => { const b = m.boundingBox(); return [0, 1, 2].map(i => b.max[i] - b.min[i]); };

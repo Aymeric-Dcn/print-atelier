@@ -1,5 +1,5 @@
 // Automatic cutting: plane placement, dowel holes, splitting.
-import { MF, inside, sizeOf } from './mesh.js';
+import { MF, inside, invert, sizeOf } from './mesh.js';
 
 const toZ = (m, a) => a === 0 ? m.rotate([0, -90, 0]) : a === 1 ? m.rotate([90, 0, 0]) : m;
 const fromZ = (m, a) => a === 0 ? m.rotate([0, 90, 0]) : a === 1 ? m.rotate([-90, 0, 0]) : m;
@@ -60,10 +60,10 @@ function pegsFor(r, h, dia, avoid) { // r: rotated piece, cut at z = h
   return found;
 }
 function splitParts(m) { // separate disjoint bodies, keeping inner cavities with their shell
-  const all = m.decompose(), pos = all.filter(p => p.volume() > 0), neg = all.filter(p => p.volume() <= 0);
+  const all = m.decompose(), pos = all.filter(p => p.volume() > 0), neg = all.filter(p => p.volume() < -1); // smaller ones are flakes left by a damaged mesh
   return { dust: pos.filter(p => p.volume() < 10).length, parts: pos.filter(p => p.volume() >= 10).map(p => {
     const c = neg.filter(n => inside(n.boundingBox(), p.boundingBox()));
-    return c.length ? MF.compose([p, ...c]) : p;
+    return c.reduce((q, n) => q.subtract(invert(n)), p);
   }) };
 }
 export function cutAll(m, cuts, dia) { // dia = 0: no dowels
