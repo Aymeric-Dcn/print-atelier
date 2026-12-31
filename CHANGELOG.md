@@ -9,4 +9,5 @@ First release.
 - Presets, shape-based supports and brim, and settings read from an AI answer
 - Bambu Studio project export for the A2L, A1 and A1 mini
 - English and French interface
+- Automatic updates for the installed app
 - Windows installer and portable app, Linux AppImage, offline page

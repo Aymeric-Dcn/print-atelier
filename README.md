@@ -13,13 +13,15 @@ Print Atelier takes a large 3D artwork, cuts it into pieces that fit a Bambu Lab
 - **Reads AI advice**: copy a ready-made request into Claude or ChatGPT, paste the answer back. Values outside safe limits are corrected or ignored, and temperatures are never taken from the answer.
 - **Exports a `.3mf` project** with the pieces laid out on plates.
 
-It works offline and sends nothing over the network.
+It works offline. The installed app only contacts GitHub at start-up, to look for a newer release; your files never leave the computer.
 
 ## Install
 
 On Windows, download `Print-Atelier-Setup-x.y.z.exe` from the [releases page](../../releases) and run it. The installer is not signed, so Windows may show a SmartScreen warning: choose **More info**, then **Run anyway**.
 
-Each release also has a portable `.exe`, a Linux AppImage, and `Print-Atelier-offline.html`, a single page that opens in Chrome or Edge.
+The installed app updates itself: it downloads a new release in the background and installs it when you close the app.
+
+Each release also has a portable `.exe` (no automatic updates), a Linux AppImage, and `Print-Atelier-offline.html`, a single page that opens in Chrome or Edge.
 
 ## Supported printers
 
@@ -44,9 +46,9 @@ npm run dist:win     # installers, on Windows
 | `src/core/settings.js` | Presets, limits, AI answer parsing |
 | `src/core/project.js` | Bambu Studio `.3mf` writer |
 | `src/app.js`, `src/i18n.js` | Interface and its two languages |
-| `electron/` | Desktop window, save dialog, "Open in Bambu Studio" |
+| `electron/` | Desktop window, save dialog, "Open in Bambu Studio", updates |
 
-To release, update `version` in `package.json` and `CHANGELOG.md`, then push a tag such as `v1.0.0`. GitHub Actions builds the installers and creates the release.
+To release, update `version` in `package.json` and `CHANGELOG.md`, then push a tag such as `v1.0.0`. GitHub Actions builds the installers and creates the release, and installed apps pick it up. Keep the repository public, or the update check cannot see it.
 
 ## Limits
 
