@@ -45,3 +45,8 @@ ol{margin:12px 0 0;padding-left:22px}
 .lang{pointer-events:auto;position:absolute;right:0;top:0;display:flex}.lang button{min-height:44px;padding:6px 12px;background:var(--bg)}.lang button:first-child{border-radius:8px 0 0 8px;border-right:0}.lang button:last-child{border-radius:0 8px 8px 0}.lang button[aria-pressed=true]{background:var(--act);color:var(--onact)}
 .steps li{display:list-item;border:0;padding:4px 0}
 @media(max-width:860px){.stage header{padding-right:104px}}
+h3{margin:20px 0 6px;font-size:17px}h2+h3{margin-top:0}
+#picktip[aria-pressed=true],#wintools [aria-pressed=true]{background:var(--act);color:var(--onact)}
+#wintools{position:absolute;left:24px;right:24px;bottom:78px;display:flex;flex-wrap:wrap;gap:8px}#wintools button{background:var(--bg);padding:6px 12px}
+.win{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px}.win>button:first-child{text-align:left}.win>button[aria-pressed=true]{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red);font-weight:600}.win.bad>button:first-child{color:var(--red)}.win .size{grid-column:1/-1}
+@media(max-width:860px){#wintools{left:18px;right:18px;bottom:70px}}

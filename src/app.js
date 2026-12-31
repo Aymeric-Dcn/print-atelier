@@ -1,10 +1,12 @@
 // Page logic: 3D view, cuts, settings, AI advice and export.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MF, initCore, sizeOf } from './core/mesh.js';
-import { cutAll, dowelMesh, planCuts, usable } from './core/cut.js';
+import { MF, free, initCore, sizeOf, tidy } from './core/mesh.js';
+import { PIN, cutAll, depthOf, dowelMesh, planCuts, usable } from './core/cut.js';
+import { detach, findTips, windowAt, windowFrame } from './core/tips.js';
 import { analyse } from './core/analyse.js';
 import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, nearestLayer, parseAI, recommend, sanitize } from './core/settings.js';
 import { pack } from './core/pack.js';
@@ -17,7 +19,7 @@ import { modelPrompt, settingsPrompt } from './prompts.js';
 const $ = id => document.getElementById(id), AX = [0, 1, 2];
 const num = (x, d = 1) => x.toLocaleString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d }), cm = x => num(x / 10);
 const MACH = { A2L: { size: [330, 320, 325] }, A1: { size: [256, 256, 256] }, 'A1 mini': { size: [180, 180, 180] } };
-const S = { solid: null, name: 'Totem', cuts: [[], [], []], res: null, set: null, style: 'fine', filament: 'PLA Basic' };
+const S = { solid: null, name: 'Totem', body: null, wins: [], off: [], sel: -1, cuts: [[], [], []], res: null, set: null, style: 'fine', filament: 'PLA Basic' };
 const P = () => MACH[$('printer').value], prof = () => PROFILES[$('printer').value];
 // Messages are kept as functions, so they follow the language when it changes.
 const said = {};
@@ -48,17 +50,17 @@ function recentre() {
 }
 function spread() {
   if (!S.res) return; const e = $('explode').value / 100, z = sizeOf(S.solid);
-  body.children.forEach((c, i) => { const k = S.res.pieces[i].k; c.position.set((k[0] - S.cuts[0].length / 2) * z[0] * 0.35 * e, (k[1] - S.cuts[1].length / 2) * z[1] * 0.35 * e, (k[2] - S.cuts[2].length / 2) * z[2] * 0.2 * e); }); draw();
+  body.children.forEach((c, i) => { const { k, n } = S.res.pieces[i]; c.position.set((k[0] - S.cuts[0].length / 2) * z[0] * 0.35 * e, (k[1] - S.cuts[1].length / 2) * z[1] * 0.35 * e, (k[2] - S.cuts[2].length / 2) * z[2] * 0.2 * e); if (n) c.position.add(new THREE.Vector3(...n).multiplyScalar(Math.max(...z) * 0.18 * e)); }); draw();
 }
 function show() {
   clear(body); clear(planes);
-  const list = S.res ? S.res.pieces.map(p => p.m) : [S.solid];
-  list.forEach((m, i) => body.add(new THREE.Mesh(geo(m), new THREE.MeshStandardMaterial({ color: COL[i % COL.length], roughness: 0.75, flatShading: true }))));
+  const list = S.res ? S.res.pieces.map(p => p.m) : [S.body, ...S.off];
+  list.forEach((m, i) => body.add(new THREE.Mesh(geo(m), new THREE.MeshStandardMaterial({ color: S.res ? COL[i % COL.length] : i ? 0xe8323f : 0xffffff, roughness: 0.75, flatShading: true }))));
   $('exbox').style.visibility = S.res && S.res.pieces.length > 1 ? 'visible' : 'hidden';
-  if (!S.res) showPlanes(); spread(); draw();
+  if (!S.res) showPlanes(); showWins(); spread(); draw();
 }
 function showPlanes() {
-  clear(planes); const b = S.solid.boundingBox(), s = sizeOf(S.solid);
+  clear(planes); const b = S.body.boundingBox(), s = sizeOf(S.body);
   S.cuts.forEach((l, a) => l.forEach((at, i) => {
     const [u, v] = [0, 1, 2].filter(x => x !== a), g = new THREE.PlaneGeometry(1, 1), m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xd3202f, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }));
     if (a === 0) m.rotation.y = Math.PI / 2; if (a === 1) m.rotation.x = Math.PI / 2;
@@ -74,7 +76,10 @@ const along = (a, o) => { // point of axis a closest to the mouse ray
   const d = new THREE.Vector3().setComponent(a, 1), w = o.clone().sub(ray.ray.origin), k = d.dot(ray.ray.direction), n = 1 - k * k;
   return n < 1e-4 ? null : (k * w.dot(ray.ray.direction) - w.dot(d)) / n; };
 rd.domElement.addEventListener('pointerdown', e => {
-  if (S.res) return; mouse(e); const h = ray.intersectObjects(planes.children)[0]; if (!h) return;
+  if (S.res || gizmo.axis) return; mouse(e);
+  if (S.pick) { e.stopImmediatePropagation(); pickAt(); return; }
+  const h = ray.intersectObjects([...planes.children, ...winG.children.filter(c => c.userData.win !== undefined)])[0]; if (!h) return;
+  if (h.object.userData.win !== undefined) { if (h.object.userData.win !== S.sel) { e.stopImmediatePropagation(); select(h.object.userData.win); } return; }
   const { a, i } = h.object.userData, t = along(a, h.point); if (t === null) return;
   drag = { a, i, o: h.point.clone(), t, from: S.cuts[a][i] }; oc.enabled = false; rd.domElement.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
 }, true);
@@ -82,49 +87,131 @@ rd.domElement.addEventListener('pointermove', e => { if (!drag) return; mouse(e)
 for (const n of ['pointerup', 'pointercancel']) rd.domElement.addEventListener(n, () => { if (drag) { drag = null; oc.enabled = true; } });
 
 /* ----- Cuts ----- */
-const setCut = (a, i, v) => { const b = S.solid.boundingBox(); S.cuts[a][i] = Math.min(b.max[a] - 3, Math.max(b.min[a] + 3, v)); showPlanes(); };
-const reset = () => { if (S.res) { S.res = null; show(); } $('pieces').innerHTML = ''; say('cutmsg'); refresh(); };
-const tooBig = () => { const b = S.solid.boundingBox(), U = usable(P()); return [0, 1, 2].map(a => { const l = [b.min[a], ...[...S.cuts[a]].sort((x, y) => x - y), b.max[a]]; return l.some((v, i) => i && v - l[i - 1] > U[a] + 0.01); }); };
+const plan = () => tidy(() => planCuts(S.body, P()));
+const setCut = (a, i, v) => { S.own = true; const b = S.body.boundingBox(); S.cuts[a][i] = Math.min(b.max[a] - 3, Math.max(b.min[a] + 3, v)); showPlanes(); };
+const dropRes = () => { if (S.res) free(...S.res.pieces.flatMap(p => [p.m, p.flat]).filter(m => m && m !== S.body && m !== S.solid)); S.res = null; };
+const reset = () => { if (S.res) { dropRes(); show(); } $('pieces').innerHTML = ''; say('cutmsg'); refresh(); };
+const tooBig = () => { const b = S.body.boundingBox(), U = usable(P()); return [0, 1, 2].map(a => { const l = [b.min[a], ...[...S.cuts[a]].sort((x, y) => x - y), b.max[a]]; return l.some((v, i) => i && v - l[i - 1] > U[a] + 0.01); }); };
 function listCuts(rebuild) {
-  const b = S.solid.boundingBox(), bad = tooBig();
-  const n = S.cuts.flat().length, s = sizeOf(S.solid), U = usable(P());
-  $('cutinfo').textContent = bad.some(Boolean) ? t('tooLong', AX.filter(a => bad[a]).map(a => t('axis')[a]).join(t('and')), cm(Math.min(...AX.filter(a => bad[a]).map(a => U[a]))))
+  const b = S.body.boundingBox(), bad = tooBig();
+  const n = S.cuts.flat().length, s = sizeOf(S.body), U = usable(P());
+  setPick(S.pick); $('cutinfo').textContent = bad.some(Boolean) ? t('tooLong', AX.filter(a => bad[a]).map(a => t('axis')[a]).join(t('and')), cm(Math.min(...AX.filter(a => bad[a]).map(a => U[a]))))
     : n ? t('nCuts', n) : t('fits', s.map(cm).join(' × '));
   if (rebuild || !drag || $('cuts').childElementCount !== n) {
     $('cuts').innerHTML = S.cuts.flatMap((l, a) => l.map((_, i) => `<div class="cut"><label for="c${a}-${i}"><b></b></label><button data-del="${a},${i}" aria-label="${t('removeLabel')}">${t('remove')}</button><input type="range" id="c${a}-${i}" data-cut="${a},${i}" min="0" max="1000" step="1"></div>`)).join('');
   }
   S.cuts.forEach((l, a) => l.forEach((v, i) => { const e = $(`c${a}-${i}`), d = e.closest('.cut'); e.value = (v - b.min[a]) / (b.max[a] - b.min[a]) * 1000; d.querySelector('b').textContent = t('cutAt', t('axis')[a], cm(v - b.min[a])); d.classList.toggle('bad', bad[a]); }));
-  $('docut').disabled = !n; $('docut').textContent = t(S.res ? 'editCuts' : 'cut');
+  $('docut').disabled = !n && !S.off.length; $('docut').textContent = t(S.res ? 'editCuts' : 'cut');
   $('autocut').disabled = $('addcut').disabled = !!S.res;
   $('cuts').querySelectorAll('input,button').forEach(e => { e.disabled = !!S.res; });
+  listWins();
 }
-$('cuts').addEventListener('input', e => { const [a, i] = e.target.dataset.cut.split(',').map(Number), b = S.solid.boundingBox(); setCut(a, i, b.min[a] + e.target.value / 1000 * (b.max[a] - b.min[a])); listCuts(); });
-$('cuts').addEventListener('click', e => { const d = e.target.dataset.del; if (!d) return; const [a, i] = d.split(',').map(Number); S.cuts[a].splice(i, 1); showPlanes(); listCuts(); });
+$('cuts').addEventListener('input', e => { const [a, i] = e.target.dataset.cut.split(',').map(Number), b = S.body.boundingBox(); setCut(a, i, b.min[a] + e.target.value / 1000 * (b.max[a] - b.min[a])); listCuts(); });
+$('cuts').addEventListener('click', e => { const d = e.target.dataset.del; if (!d) return; const [a, i] = d.split(',').map(Number); S.own = true; S.cuts[a].splice(i, 1); showPlanes(); listCuts(); });
 $('addcut').onclick = () => { // split the longest segment
-  const b = S.solid.boundingBox(); let best = [0, 0, 0];
+  const b = S.body.boundingBox(); let best = [0, 0, 0];
   [2, 0, 1].forEach(a => { const l = [b.min[a], ...[...S.cuts[a]].sort((x, y) => x - y), b.max[a]]; l.forEach((v, i) => { if (i && v - l[i - 1] > best[0] + 0.01) best = [v - l[i - 1], a, (v + l[i - 1]) / 2]; }); });
-  S.cuts[best[1]].push(best[2]); showPlanes(); listCuts(); };
-$('autocut').onclick = () => { S.cuts = planCuts(S.solid, P()); showPlanes(); listCuts(); };
+  S.own = true; S.cuts[best[1]].push(best[2]); showPlanes(); listCuts(); };
+$('autocut').onclick = () => { S.own = false; S.cuts = plan(); showPlanes(); listCuts(); };
 const work = (key, fn) => new Promise(r => { $('busy').textContent = t(key); $('busy').hidden = false; setTimeout(async () => { try { r(await fn()); } catch (e) { console.error(e); r({ error: e }); } finally { $('busy').hidden = true; } }, 40); });
 async function cut() {
-  const r = await work('wCut', () => cutAll(S.solid, S.cuts, +$('dowel').value));
+  const r = await work('wCut', () => tidy(() => {
+    const dia = +$('dowel').value, tips = [], dowels = {}; let m = S.solid, weak = 0;
+    for (const w of S.wins) { // the same windows again, this time with connectors
+      const d = detach(m, w, dia, S.cuts); m = d.rest; weak += d.weak;
+      for (const [k, n] of Object.entries(d.dowels)) dowels[k] = (dowels[k] || 0) + n;
+      for (const p of d.pieces) tips.push({ m: p.piece, flat: p.flat, n: w.n, k: AX.map(a => S.cuts[a].filter(c => c < w.q[a]).length) });
+    }
+    const r = cutAll(m, S.cuts, dia), U = usable(P()); let no = r.pieces.length;
+    for (const [k, n] of Object.entries(dowels)) r.dowels[k] = (r.dowels[k] || 0) + n;
+    for (const p of tips) { p.no = ++no; if (sizeOf(p.flat).some((v, i) => v > U[i])) p.flat = p.m; r.pieces.push(p); }
+    r.weak += weak; return r;
+  }));
   if (r.error) { say('cutmsg', () => t('eCut'), true); return false; }
   S.res = r; show(); showPieces(); refresh(); recentre(); return true;
 }
 function showPieces() {
   const U = usable(P()); $('pieces').innerHTML = '';
-  S.res.pieces.forEach(p => { const s = sizeOf(p.m), li = document.createElement('li'), big = s.some((v, i) => v > U[i] + 0.05); li.className = big ? 'err' : ''; for (const x of [t('piece', p.no), s.map(cm).join(' × ') + ' cm' + (big ? t('tooBig') : '')]) li.append(Object.assign(document.createElement('span'), { textContent: x })); $('pieces').append(li); });
+  S.res.pieces.forEach(p => { const s = sizeOf(p.flat || p.m), li = document.createElement('li'), big = s.some((v, i) => v > U[i] + 0.05); li.className = big ? 'err' : ''; for (const x of [t(p.n ? 'tipPiece' : 'piece', p.no), s.map(cm).join(' × ') + ' cm' + (big ? t('tooBig') : '')]) li.append(Object.assign(document.createElement('span'), { textContent: x })); $('pieces').append(li); });
   const { dowels, weak, dust } = S.res;
   say('cutmsg', () => {
-    const d = Object.entries(dowels).map(([k, n]) => t('nDowels', n, k)).join(', ');
-    return [d && t('added', d), weak && t('weak', weak), dust && t('dust', dust)].filter(Boolean).join(' ');
+    const d = Object.entries(dowels).filter(([k]) => parseFloat(k) !== PIN).map(([k, n]) => t('nDowels', n, num(parseFloat(k)), k.endsWith('D'))).join(', ');
+    return [d && t('added', d), dowels[PIN] && t('pins', dowels[PIN], 2 * depthOf(PIN) - 1), weak && t('weak', weak), dust && t('dust', dust)].filter(Boolean).join(' ');
   });
 }
 $('docut').onclick = () => S.res ? reset() : cut();
 $('dowel').onchange = () => { store('dowel', $('dowel').value); reset(); };
 
+/* ----- Extremities: cutting windows that can be moved, turned and resized ----- */
+const winG = new THREE.Group(); sc.add(winG);
+const gizmo = new TransformControls(cam, rd.domElement); gizmo.setSpace('local'); gizmo.setSize(0.75); sc.add(gizmo.getHelper());
+gizmo.addEventListener('change', () => draw());
+gizmo.addEventListener('dragging-changed', e => { oc.enabled = !e.value; if (!e.value) applyWins(); });
+gizmo.addEventListener('objectChange', () => { // the window follows the handles
+  const w = S.wins[S.sel], o = gizmo.object; if (!w || !o) return; const x = new THREE.Vector3(), y = new THREE.Vector3(), z = new THREE.Vector3();
+  new THREE.Matrix4().makeRotationFromQuaternion(o.quaternion).extractBasis(x, y, z); w.q = o.position.toArray(); w.u = x.toArray(); w.n = z.toArray();
+  w.w = Math.max(2, Math.abs(o.scale.x)); w.h = Math.max(2, Math.abs(o.scale.y)); o.scale.set(w.w, w.h, 1); placeArrow(); listWins();
+});
+const arrow = new THREE.Vector3(0, 1, 0);
+function placeArrow() { const w = S.wins[S.sel], c = winG.children.find(o => o.userData.arrow); if (!w || !c) return; const n = new THREE.Vector3(...w.n), l = Math.max(w.w, w.h) * 0.3; c.position.set(...w.q).addScaledVector(n, l * 0.5); c.quaternion.setFromUnitVectors(arrow, n); c.scale.setScalar(l); }
+function showWins() {
+  gizmo.detach(); clear(winG); $('wintools').hidden = !!S.res || S.sel < 0; if (S.res) return;
+  S.wins.forEach((w, i) => {
+    const f = windowFrame(w), on = i === S.sel, col = w.state === 'ok' ? 0xd3202f : 0x222026;
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: on ? 0.5 : 0.28, side: THREE.DoubleSide, depthWrite: false }));
+    p.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(...f.u), new THREE.Vector3(...f.v), new THREE.Vector3(...w.n))); p.position.set(...w.q); p.scale.set(w.w, w.h, 1); p.userData.win = i;
+    winG.add(p); if (on) { gizmo.attach(p); winG.add(new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.6, 20), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.9 }))); winG.children.at(-1).userData.arrow = true; }
+  });
+  placeArrow(); draw();
+}
+const select = i => { S.sel = i; showWins(); listWins(); };
+function setMode(m) { gizmo.setMode(m); gizmo.showZ = m !== 'scale'; document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m)); draw(); }
+document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+// Applies every window without connectors, for the preview.
+async function applyWins() {
+  // The selected window is applied last, on top of the others, which are kept as they are.
+  const cur = S.wins[S.sel], rest = S.wins.filter(w => w !== cur), key = JSON.stringify(rest.map(w => [w.q, w.n, w.u, w.w, w.h]));
+  const put = (base, list) => { let m = base; const off = []; for (const w of list) { const d = detach(m, w); w.state = d.state; w.length = d.length; m = d.rest; off.push(...d.pieces.map(p => p.piece)); } return { m, off }; };
+  const run = () => tidy(() => {
+    const others = S.others && S.others.key === key ? S.others : { key, ...put(S.solid, rest) }, top = cur ? put(others.m, [cur]) : { m: others.m, off: [] };
+    return { others, m: top.m, off: [...others.off, ...top.off] };
+  });
+  const r = S.solid.numTri() > 2e5 ? await work('wCut', run) : run(); if (r.error) return say('winmsg', () => t('eCut'), true);
+  const old = [S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : [])], keep = new Set([S.solid, r.m, ...r.off, r.others.m, ...r.others.off]);
+  S.body = r.m; S.off = r.off; S.others = r.others; free(...old.filter(x => x && !keep.has(x)));
+  if (!S.own) S.cuts = plan(); show(); refresh();
+}
+function listWins() {
+  if ($('wins').childElementCount !== S.wins.length || listWins.lang !== getLang()) {
+    listWins.lang = getLang();
+    $('wins').innerHTML = S.wins.map((_, i) => `<div class="win"><button data-win="${i}"></button><button data-rm="${i}" aria-label="${t('removeLabel')}">${t('remove')}</button><div class="two size"><label class="f">${t('winW')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-w"></label><label class="f">${t('winH')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-h"></label></div></div>`).join('');
+  }
+  S.wins.forEach((w, i) => { const e = $('wins').children[i], on = i === S.sel; e.classList.toggle('bad', w.state !== 'ok'); e.children[0].setAttribute('aria-pressed', on); e.children[0].textContent = w.state === 'ok' ? t('win', i + 1, cm(w.length)) : t(w.state === 'empty' ? 'winEmpty' : 'winPartial', i + 1); e.children[2].hidden = !on; for (const k of ['w', 'h']) if (document.activeElement !== $(`w-${i}-${k}`)) $(`w-${i}-${k}`).value = Math.round(w[k]) / 10; });
+  $('wins').querySelectorAll('input,button').forEach(e => { e.disabled = !!S.res; }); $('findtips').disabled = $('picktip').disabled = !!S.res;
+}
+const removeWin = i => { S.wins.splice(i, 1); S.sel = S.wins.length ? Math.min(i, S.wins.length - 1) : -1; applyWins(); };
+$('wins').addEventListener('click', e => { const { win, rm } = e.target.dataset; if (win) select(+win === S.sel ? -1 : +win); if (rm) removeWin(+rm); });
+$('wins').addEventListener('change', e => { const [, i, k] = e.target.id.split('-'), v = parseFloat(e.target.value) * 10; if (v >= 2 && v <= 1000) S.wins[i][k] = v; applyWins(); });
+$('winflip').onclick = () => { const w = S.wins[S.sel]; w.n = w.n.map(x => -x); applyWins(); };
+$('winfit').onclick = async () => { const w = S.wins[S.sel], b = await work('wFind', () => windowAt(S.solid, w.q, Math.min(w.w, w.h), w.n)); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); };
+$('windel').onclick = () => removeWin(S.sel);
+$('findtips').onclick = async () => {
+  setPick(false); const f = await work('wFind', () => findTips(S.solid)); if (f.error) return say('winmsg', () => t('noTips'), true);
+  const d = (a, b) => Math.hypot(...a.map((x, i) => x - b[i])), add = f.filter(x => !S.wins.some(w => d(w.q, x.q) < (w.w + x.w) / 2));
+  S.wins.push(...add); say('winmsg', () => add.length ? t('found', add.length) : t('noTips')); await applyWins();
+};
+function setPick(on) { S.pick = !!on && !S.res; $('picktip').setAttribute('aria-pressed', S.pick); rd.domElement.style.cursor = S.pick ? 'crosshair' : ''; if (S.pick) say('winmsg', () => t('pickHelp')); }
+$('picktip').onclick = () => { setPick(!S.pick); if (!S.pick) say('winmsg'); };
+async function pickAt() {
+  const h = ray.intersectObjects(body.children)[0]; if (!h) return; setPick(false); say('winmsg');
+  const n = h.face.normal.clone(), into = new THREE.Raycaster(h.point.clone().addScaledVector(n, -0.05), n.clone().negate()), back = into.intersectObjects(body.children)[0], thick = Math.max(3, back ? back.distance : 10);
+  const q = h.point.clone().addScaledVector(n, -thick / 2).toArray(), r = await work('wFind', () => windowAt(S.solid, q, thick));
+  const ok = r && !r.error; if (!ok) say('winmsg', () => t('byHand')); // no clean cut there: a window to adjust by hand
+  S.wins.push(ok ? r : { q, n: [0, 0, 1], u: [1, 0, 0], w: thick * 1.4 + 4, h: thick * 1.4 + 4 }); S.sel = S.wins.length - 1; await applyWins();
+}
+
 /* ----- Settings ----- */
-const parts = () => S.res ? S.res.pieces.map(p => p.m) : [S.solid];
+const parts = () => S.res ? S.res.pieces.map(p => p.flat || p.m) : [S.body];
 let infos = [];
 const layers = () => LAYERS.filter(l => l in prof().process);
 const FIELDS = ['filament', 'layer', 'walls', 'infill', 'pattern', 'support', 'brim', 'top', 'seam'];
@@ -146,7 +233,7 @@ function summary() {
 const dims = () => { $('dims').textContent = `${S.name}, ${sizeOf(S.solid).map(cm).join(' × ')} cm`; };
 function refresh() {
   say('outmsg'); $('openfile').hidden = true;
-  infos = parts().map(analyse); const s = sizeOf(S.solid);
+  infos = tidy(() => parts().map(analyse)); const s = sizeOf(S.solid);
   dims(); $('height').value = Math.round(s[2]) / 10;
   if (S.style) S.set = recommend(S.style, infos, layers()); fill(); listCuts();
 }
@@ -171,7 +258,10 @@ $('applyai').onclick = () => {
 
 /* ----- Loading ----- */
 const ground = m => { const b = m.boundingBox(); return m.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]]); };
-function setSolid(m) { S.solid = ground(m); S.res = null; S.cuts = planCuts(S.solid, P()); if (!S.style) S.style = 'fine'; $('pieces').innerHTML = ''; say('cutmsg'); say('aimsg'); show(); refresh(); recentre(); }
+function setSolid(m) {
+  const old = [S.solid, S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : []), m]; S.others = null; dropRes(); S.solid = tidy(() => ground(m)); S.body = S.solid; S.wins = []; S.off = []; S.sel = -1; S.own = false; S.pick = false; free(...old);
+  S.cuts = plan(); if (!S.style) S.style = 'fine'; $('pieces').innerHTML = ''; say('cutmsg'); say('aimsg'); say('winmsg'); show(); refresh(); recentre();
+}
 // Reading runs in a worker: the window stays alive, and a crash there is only an error message.
 let wasm = null;
 const inWorker = msg => new Promise((ok, no) => {
@@ -216,8 +306,8 @@ $('explode').oninput = spread; $('recentre').onclick = recentre;
 
 /* ----- Export ----- */
 function project() {
-  const pcs = S.res ? S.res.pieces.map(p => ({ m: p.m, name: t('piece', p.no) })) : [{ m: S.solid, name: S.name }];
-  const dw = S.res ? Object.entries(S.res.dowels).flatMap(([d, n]) => Array.from({ length: n }, () => ({ m: dowelMesh(+d), name: t('dowel', d) }))) : [];
+  const pcs = S.res ? S.res.pieces.map(p => ({ m: p.flat || p.m, name: t(p.n ? 'tipPiece' : 'piece', p.no) })) : [{ m: S.solid, name: S.name }];
+  const dw = S.res ? Object.entries(S.res.dowels).filter(([d]) => parseFloat(d) !== PIN).flatMap(([d, n]) => Array.from({ length: n }, () => ({ m: dowelMesh(d), name: t('dowel', num(parseFloat(d))) }))) : [];
   const pl = pack([...pcs, ...dw].map(p => ({ ...p, size: sizeOf(p.m) })), P());
   return { n: pl.length, data: build3mf(pl, P(), bambuConfig(prof(), S.set, S.filament, $('colour').value.toUpperCase()), S.name) };
 }
@@ -229,9 +319,9 @@ async function save(name, data) {
 }
 $('export').onclick = async () => {
   $('openfile').hidden = true;
-  if (!S.res && S.cuts.flat().length && !await cut()) return;
+  if (!S.res && (S.cuts.flat().length || S.off.length) && !await cut()) return;
   const U = usable(P()); if (parts().some(m => sizeOf(m).some((v, i) => v > U[i] + 0.05))) return say('outmsg', () => t('eBig'), true);
-  const r = await work('wFile', project); if (r.error) return say('outmsg', () => t('eFile'), true);
+  const r = await work('wFile', () => tidy(project)); if (r.error) return say('outmsg', () => t('eFile'), true);
   if (r.n > 36) return say('outmsg', () => t('ePlates', r.n), true);
   const fn = (S.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'artwork') + '.3mf';
   try { if (!await save(fn, r.data)) return say('outmsg', () => t('saveNo')); } catch (e) { console.error(e); return say('outmsg', () => t('saveBad'), true); }
@@ -258,7 +348,7 @@ function applyLang(l) {
 document.querySelectorAll('[data-lang]').forEach(b => { b.onclick = () => applyLang(b.dataset.lang); });
 (async () => {
   const pr = store('printer'), d = store('dowel'), f = store('filament');
-  if (MACH[pr]) $('printer').value = pr; if (['0', '6', '8', '10'].includes(d)) $('dowel').value = d; if (FILAMENTS.includes(f)) S.filament = f;
+  setMode('translate'); if (MACH[pr]) $('printer').value = pr; if (['0', '6', '8', '10'].includes(d)) $('dowel').value = d; if (FILAMENTS.includes(f)) S.filament = f;
   say('loadmsg', () => t('example')); applyLang(store('lang') || (navigator.language.startsWith('fr') ? 'fr' : 'en'));
   wasm = Uint8Array.from(atob(WASM64), c => c.charCodeAt(0)); await initCore(wasm); setSolid(sampleSolid()); $('busy').hidden = true;
 })().catch(e => { console.error(e); $('busy').textContent = t('eStart'); });

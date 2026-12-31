@@ -6,6 +6,7 @@
 <main class="app">
 <div class="stage" id="stage">
   <header><h1 data-t="title"></h1><p id="dims" data-t="loading"></p><div class="lang" role="group" aria-label="Language"><button data-lang="en">EN</button><button data-lang="fr">FR</button></div></header>
+  <div id="wintools" role="group" data-l="winTools" hidden><button data-mode="translate" data-t="mMove"></button><button data-mode="rotate" data-t="mTurn"></button><button data-mode="scale" data-t="mSize"></button><button id="winflip" data-t="mFlip"></button><button id="winfit" data-t="mFit"></button><button id="windel" data-t="remove"></button></div>
   <div class="view"><label id="exbox"><span data-t="spread"></span><input type="range" id="explode" min="0" max="100" value="35"></label><button id="recentre" data-t="recentre"></button></div>
   <div id="busy" role="status" data-t="loading"></div>
 </div>
@@ -27,6 +28,11 @@
   </section>
   <section>
     <h2 data-t="hCut"></h2>
+    <h3 data-t="hTips"></h3>
+    <p class="soft" data-t="tipsHelp"></p>
+    <div class="row" style="margin-top:0"><button id="findtips" data-t="findTips"></button><button id="picktip" data-t="pickTip" aria-pressed="false"></button></div>
+    <div id="wins"></div><div id="winmsg" class="msg" role="status" hidden></div>
+    <h3 data-t="hFit"></h3>
     <p id="cutinfo"></p>
     <div id="cuts"></div>
     <div class="row"><button id="autocut" data-t="auto"></button><button id="addcut" data-t="add"></button></div>
