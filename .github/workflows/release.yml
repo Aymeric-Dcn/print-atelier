@@ -19,6 +19,9 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm test
+      - name: Check that the tag matches the version in package.json
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - run: npm run ${{ matrix.script }}
       - uses: actions/upload-artifact@v4
         with:
@@ -26,6 +29,8 @@ jobs:
           path: |
             release/*.exe
             release/*.AppImage
+            release/*.blockmap
+            release/latest*.yml
           if-no-files-found: error
   publish:
     needs: build
