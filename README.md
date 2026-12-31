@@ -1,0 +1,61 @@
+# Print Atelier
+
+Print Atelier takes a large 3D artwork, cuts it into pieces that fit a Bambu Lab printer, and writes a Bambu Studio project with the print settings already filled in. It was made for a sculptor who is new to 3D printing. The interface is in English and French.
+
+![Print Atelier with an example totem cut into four pieces](docs/screenshot.png)
+
+## What it does
+
+- **Reads** STL, OBJ, 3MF and GLB files, closes small holes and merges overlapping bodies.
+- **Cuts** anything larger than the printer. Cuts are placed where the outline is shortest, and you can drag them on the artwork.
+- **Adds dowels**: matching holes on both sides of each cut, and the dowels to print with the pieces.
+- **Chooses settings** from three presets (draft, fine finish, strong) and from the shape: overhangs turn supports on, a small base adds a brim.
+- **Reads AI advice**: copy a ready-made request into Claude or ChatGPT, paste the answer back. Values outside safe limits are corrected or ignored, and temperatures are never taken from the answer.
+- **Exports a `.3mf` project** with the pieces laid out on plates.
+
+It works offline and sends nothing over the network.
+
+## Install
+
+On Windows, download `Print-Atelier-Setup-x.y.z.exe` from the [releases page](../../releases) and run it. The installer is not signed, so Windows may show a SmartScreen warning: choose **More info**, then **Run anyway**.
+
+Each release also has a portable `.exe`, a Linux AppImage, and `Print-Atelier-offline.html`, a single page that opens in Chrome or Edge.
+
+## Supported printers
+
+Bambu Lab A1 and A1 mini with a 0.4 mm nozzle, in PLA or PETG. To add one, edit the lists in `scripts/flatten_profiles.py`, run it, then add the bed size to `MACH` in `src/app.js`.
+
+## Develop
+
+Node 22 or later.
+
+```sh
+npm install
+npm start            # build and open the desktop app
+npm test             # geometry, settings and .3mf tests
+npm run test:app     # drives the real desktop app
+npm run dist:win     # installers, on Windows
+```
+
+| Path | Role |
+| --- | --- |
+| `src/core/mesh.js` | Mesh reading and repair |
+| `src/core/cut.js` | Cut placement, dowels, splitting |
+| `src/core/settings.js` | Presets, limits, AI answer parsing |
+| `src/core/project.js` | Bambu Studio `.3mf` writer |
+| `src/app.js`, `src/i18n.js` | Interface and its two languages |
+| `electron/` | Desktop window, save dialog, "Open in Bambu Studio" |
+
+To release, update `version` in `package.json` and `CHANGELOG.md`, then push a tag such as `v1.0.0`. GitHub Actions builds the installers and creates the release.
+
+## Limits
+
+- The `.3mf` layout follows the Bambu Studio source code and its system presets. Check the preview in Bambu Studio before printing.
+- Dowel holes have 0.15 mm of clearance on the radius. Print one test joint first: the right value depends on the filament.
+- Badly damaged meshes may need repair in Blender. The app says so when part of a surface could not be recovered.
+
+## Licence
+
+[AGPL-3.0](LICENSE). `data/profiles.json` is derived from the system presets of [Bambu Studio](https://github.com/bambulab/BambuStudio), also under AGPL-3.0. Geometry uses [Manifold](https://github.com/elalish/manifold), the 3D view uses [three.js](https://threejs.org).
+
+Not affiliated with Bambu Lab.
