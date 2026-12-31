@@ -84,6 +84,20 @@ export const windowAt = (m, q, width, n = null, maxShare = 0.5) => tidy(() => {
   return best;
 });
 
+/* Slides a window down its limb to the last clean cut before the limb opens into the body.
+   A horn widens steadily; at its base the cross-section suddenly grows much faster. */
+export const toBase = (m, tip, size, maxShare = 0.5) => tidy(() => {
+  const step = Math.max(0.6, Math.min(tip.width / 5, size / 150)), path = [tip]; let q = tip.q, n = tip.n, w = tip.width, miss = 0;
+  for (let i = 0; i < 120; i++) {
+    q = add(q, n, -step); const c = windowAt(m, q, w * 1.1, n, maxShare);
+    if (!c || dot(c.n, n) < 0.8 || c.length < path.at(-1).length - step) { if (++miss > 2) break; continue; }
+    miss = 0; const back = path[Math.max(0, path.length - 4)], run = Math.max(step, c.length - back.length), slope = (c.width - back.width) / run;
+    if (c.width > w * 1.35 || slope > 1.1 || c.width > size * 0.2) break;
+    path.push(c); q = c.q; n = c.n; w = c.width;
+  }
+  return path.at(-1);
+});
+
 // Applies a window, or returns m unchanged with the reason in `state`. dia = 0: no connector. `flat` is the piece laid on its cut face, ready to print.
 export const detach = (m, t, dia = 0, cuts = [[], [], []]) => tidy(() => {
   const s = split(m, t); if (s.partial || !s.taken.length) return { state: s.partial ? 'partial' : 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
@@ -136,7 +150,7 @@ export const findTips = whole => tidy(() => {
   if (order.length) peaks.push({ p: order[0], saddle: 0 });
   const found = [], total = m.volume();
   for (const { p, saddle } of peaks) {
-    const L = D[p] - saddle; if (L < Math.max(6, size * 0.025)) continue;
+    const L = D[p] - saddle; if (L < Math.max(5, size * 0.015)) continue;
     // Rings around the limb, from the tip to its base.
     const step = cell * 1.1, rings = [];
     for (let l = D[p] - step * 1.5; l > saddle && rings.length < 80; l -= step) {
@@ -145,18 +159,19 @@ export const findTips = whole => tidy(() => {
       const c = ring.reduce((a, q) => add(a, q, 1 / ring.length), [0, 0, 0]); rings.push({ c, r: ring.reduce((a, q) => a + len(sub(q, c)), 0) / ring.length, l: D[p] - l });
       if (seen.size > N * 0.4) break;
     }
-    // From the base towards the tip: the first place that is limb-like, not flaring.
-    for (let i = rings.length - 2; i >= 1; i--) {
-      const a = rings[i], t = rings[Math.max(0, i - 2)], o = rings[i + 1];
-      if (a.r > size * 0.08 || a.l < a.r * 1.3 || (a.r - t.r) / (a.l - t.l) > 0.6 || (o.r - a.r) / (o.l - a.l) > 0.7) continue;
-      const at = k => windowAt(m, rings[k].c, Math.max(2 * a.r, cell), unit(sub(t.c, a.c)), 0.12);
-      let tip = at(i); if (!tip) continue;
-      for (let k = i + 1; k < Math.min(rings.length, i + 6); k++) { const c = at(k); if (!c || c.width > tip.width * 1.2 || c.length < tip.length) break; tip = c; } // slide down to the base
+    // Start inside the limb, clearly limb-like places first, then slide down to its base.
+    const flare = i => { const a = rings[i], t = rings[Math.max(0, i - 2)], o = rings[i + 1] || a; return Math.max((a.r - t.r) / (a.l - t.l || 1), (o.r - a.r) / (o.l - a.l || 1)); };
+    const starts = [...rings.keys()].filter(i => rings[i].r < size * 0.08 && rings[i].l > rings[i].r * 0.8);
+    const calm = starts.filter(i => i && flare(i) < 0.6 && rings[i].l > rings[i].r * 1.3).reverse();
+    for (const i of [...calm.slice(0, 4), ...starts.filter(i => !calm.includes(i)).slice(0, 4)]) {
+      const a = rings[i], back = i ? rings[Math.max(0, i - 2)].c : P[p];
+      let tip = windowAt(m, a.c, Math.max(2 * a.r, cell), unit(sub(back, a.c)), 0.12); if (!tip) continue;
+      tip = toBase(m, tip, size, 0.12);
       if (tip.width < 3 || tip.width > size * 0.15 || tip.length < tip.width * 0.75 || tip.length < 6) continue;
       if (tip.n[2] < -0.5 && P[p][2] < b.min[2] + size * 0.03) break; // a foot the artwork stands on
-      if (!found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 2)) found.push(tip); break;
+      if (!found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 3)) found.push(tip); break;
     }
-    if (found.length >= 16) break;
+    if (found.length >= 24) break;
   }
   return found.filter(f => f.volume < total * 0.12).sort((x, y) => x.volume - y.volume);
 });
