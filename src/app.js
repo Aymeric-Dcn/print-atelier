@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { initCore, sizeOf, toSolid } from './core/mesh.js';
 import { cutAll, dowelMesh, planCuts, usable } from './core/cut.js';
 import { analyse } from './core/analyse.js';
-import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, parseAI, recommend, sanitize } from './core/settings.js';
+import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, nearestLayer, parseAI, recommend, sanitize } from './core/settings.js';
 import { pack } from './core/pack.js';
 import { bambuConfig, build3mf } from './core/project.js';
 import { sampleSolid } from './core/sample.js';
@@ -18,7 +18,7 @@ import { modelPrompt, settingsPrompt } from './prompts.js';
 
 const $ = id => document.getElementById(id), AX = [0, 1, 2];
 const num = (x, d = 1) => x.toLocaleString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d }), cm = x => num(x / 10);
-const MACH = { A1: { size: [256, 256, 256] }, 'A1 mini': { size: [180, 180, 180] } };
+const MACH = { A2L: { size: [330, 320, 325] }, A1: { size: [256, 256, 256] }, 'A1 mini': { size: [180, 180, 180] } };
 const S = { solid: null, name: 'Totem', cuts: [[], [], []], res: null, set: null, style: 'fine', filament: 'PLA Basic' };
 const P = () => MACH[$('printer').value], prof = () => PROFILES[$('printer').value];
 // Messages are kept as functions, so they follow the language when it changes.
@@ -128,11 +128,12 @@ $('dowel').onchange = () => { store('dowel', $('dowel').value); reset(); };
 /* ----- Settings ----- */
 const parts = () => S.res ? S.res.pieces.map(p => p.m) : [S.solid];
 let infos = [];
+const layers = () => LAYERS.filter(l => l in prof().process);
 const FIELDS = ['filament', 'layer', 'walls', 'infill', 'pattern', 'support', 'brim', 'top', 'seam'];
 const OPTIONS = { filament: FILAMENTS, layer: LAYERS, pattern: PATTERNS, support: SUPPORTS, seam: SEAMS };
 function buildFields() {
   const colour = $('colour') ? $('colour').value : '#ffffff';
-  $('fields').innerHTML = FIELDS.map(k => `<label class="f">${t('fields')[k]}${OPTIONS[k] ? `<select id="s-${k}">${OPTIONS[k].map(v => `<option value="${v}">${t(k)[v]}</option>`).join('')}</select>` : `<input type="number" id="s-${k}" min="${LIM[k][0]}" max="${LIM[k][1]}">`}</label>`).join('') + `<label class="f">${t('colour')}<input type="color" id="colour" value="${colour}" style="height:44px;padding:4px"></label>`;
+  $('fields').innerHTML = FIELDS.map(k => `<label class="f">${t('fields')[k]}${OPTIONS[k] ? `<select id="s-${k}">${(k === 'layer' ? layers() : OPTIONS[k]).map(v => `<option value="${v}">${t(k)[v]}</option>`).join('')}</select>` : `<input type="number" id="s-${k}" min="${LIM[k][0]}" max="${LIM[k][1]}">`}</label>`).join('') + `<label class="f">${t('colour')}<input type="color" id="colour" value="${colour}" style="height:44px;padding:4px"></label>`;
   $('styles').innerHTML = Object.keys(STYLES).map(k => `<button data-style="${k}">${t('styles')[k]}</button>`).join('');
 }
 function fill() {
@@ -149,21 +150,21 @@ function refresh() {
   say('outmsg'); $('openfile').hidden = true;
   infos = parts().map(analyse); const s = sizeOf(S.solid);
   dims(); $('height').value = Math.round(s[2]) / 10;
-  if (S.style) S.set = recommend(S.style, infos); fill(); listCuts();
+  if (S.style) S.set = recommend(S.style, infos, layers()); fill(); listCuts();
 }
-$('styles').onclick = e => { const k = e.target.dataset.style; if (!k) return; S.style = k; S.set = recommend(k, infos); fill(); };
+$('styles').onclick = e => { const k = e.target.dataset.style; if (!k) return; S.style = k; S.set = recommend(k, infos, layers()); fill(); };
 $('fields').addEventListener('change', e => { const k = e.target.id.slice(2); if (e.target.id === 'colour') return;
-  const { out } = sanitize({ [k]: e.target.value }); if (k === 'filament') { S.filament = out.filament; store('filament', S.filament); } else if (k in out) { S.set[k] = out[k]; S.style = null; } fill(); });
+  const { out } = sanitize({ [k]: e.target.value }, layers()); if (k === 'filament') { S.filament = out.filament; store('filament', S.filament); } else if (k in out) { S.set[k] = out[k]; S.style = null; } fill(); });
 
 /* ----- AI advice ----- */
 const copy = async (btn, text) => { let ok = true; try { await navigator.clipboard.writeText(text); } catch (e) { const a = document.createElement('textarea'); a.value = text; document.body.append(a); a.select(); try { ok = document.execCommand('copy'); } catch (x) { ok = false; } a.remove(); } btn.textContent = t(ok ? 'copied' : 'copyNo'); setTimeout(() => { btn.textContent = t('copy'); }, 1800); };
 $('copyai').onclick = e => copy(e.target, settingsPrompt(getLang(), {
-  printer: $('printer').value, name: S.name, size: sizeOf(S.solid).map(cm).join(' x '), filament: S.filament,
+  printer: $('printer').value, layers: layers(), name: S.name, size: sizeOf(S.solid).map(cm).join(' x '), filament: S.filament,
   pieces: infos.map(i => ({ size: i.size.map(cm).join(' x '), volume: Math.round(i.volume / 1000), base: cm(i.base / 10), over: cm(i.over / 10) }))
 }));
 $('copyidea').onclick = e => copy(e.target, modelPrompt(getLang(), $('idea').value.trim() || $('idea').placeholder));
 $('applyai').onclick = () => {
-  const { out, bad } = parseAI($('aitext').value), ks = Object.keys(out);
+  const { out, bad } = parseAI($('aitext').value, layers()), ks = Object.keys(out);
   if (!ks.length) return say('aimsg', () => t('aiNone'), true);
   const { filament, ...r } = out; if (filament) S.filament = filament; Object.assign(S.set, r); S.style = null; fill();
   const names = l => l.map(k => t('fields')[k].toLowerCase()).join(', ');
@@ -196,7 +197,7 @@ async function load(f) {
 $('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
 for (const n of ['dragover', 'dragleave', 'drop']) addEventListener(n, e => { e.preventDefault(); $('drop').classList.toggle('on', n === 'dragover'); if (n === 'drop') load(e.dataTransfer.files[0]); });
 $('height').onchange = () => { const h = parseFloat($('height').value) * 10, c = sizeOf(S.solid)[2]; if (h >= 5 && h <= 3000 && Math.abs(h - c) > 0.05) setSolid(S.solid.scale(h / c)); else $('height').value = Math.round(c) / 10; };
-$('printer').onchange = () => { store('printer', $('printer').value); setSolid(S.solid); };
+$('printer').onchange = () => { store('printer', $('printer').value); buildFields(); if (!S.style) S.set.layer = nearestLayer(S.set.layer, layers()); setSolid(S.solid); };
 document.querySelectorAll('[data-rot]').forEach(b => { b.onclick = () => { const r = [0, 0, 0]; r[b.dataset.rot] = 90; setSolid(S.solid.rotate(r)); }; });
 $('explode').oninput = spread; $('recentre').onclick = recentre;
 

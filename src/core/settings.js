@@ -10,8 +10,10 @@ export const SUPPORTS = ['none', 'tree', 'normal'];
 export const SEAMS = ['aligned', 'back', 'nearest', 'random'];
 export const FILAMENTS = ['PLA Basic', 'PLA Matte', 'PLA Generic', 'PETG HF', 'PETG Generic'];
 
-export function recommend(style, infos) {
-  const s = { ...STYLES[style] };
+// Nearest layer height the printer has a preset for.
+export const nearestLayer = (v, layers = LAYERS) => layers.reduce((p, q) => Math.abs(q - v) < Math.abs(p - v) - 1e-9 ? q : p);
+export function recommend(style, infos, layers = LAYERS) {
+  const s = { ...STYLES[style] }; s.layer = nearestLayer(s.layer, layers);
   const over = Math.max(0, ...infos.map(i => i.over));
   s.support = over > 60 ? 'tree' : 'none';
   s.brim = infos.some(i => i.base < 150 || i.size[2] > 5 * Math.sqrt(i.base || 1)) ? 6 : 0;
@@ -21,7 +23,7 @@ export function recommend(style, infos) {
 // Every value coming from an AI answer goes through these limits.
 export const LIM = { walls: [1, 8], infill: [0, 60], top: [2, 10], brim: [0, 15] };
 const VALUES = { arbre: 'tree', non: 'none', aucun: 'none', normaux: 'normal' }; // French words an AI may answer with
-export function sanitize(o) {
+export function sanitize(o, layers = LAYERS) {
   const out = {}, bad = [];
   const num = v => typeof v === 'number' ? v : parseFloat(String(v).replace(',', '.'));
   for (const [k, v] of Object.entries(o)) {
@@ -30,8 +32,8 @@ export function sanitize(o) {
       const n = num(v); if (!isFinite(n)) { bad.push(k); continue; }
       const r = Math.round(n), c = Math.min(LIM[k][1], Math.max(LIM[k][0], r)); if (c !== r) bad.push(k); out[k] = c;
     } else if (k === 'layer') {
-      const n = num(v), L = [0.12, 0.16, 0.2, 0.24, 0.28]; if (!isFinite(n)) { bad.push(k); continue; }
-      const c = L.reduce((p, q) => Math.abs(q - n) < Math.abs(p - n) ? q : p); if (Math.abs(c - n) > 0.021) bad.push(k); out[k] = c.toFixed(2);
+      const n = num(v); if (!isFinite(n)) { bad.push(k); continue; }
+      const c = nearestLayer(n, layers); if (Math.abs(c - n) > 0.021) bad.push(k); out[k] = c;
     } else {
       const S = { pattern: PATTERNS, support: SUPPORTS, seam: SEAMS, filament: FILAMENTS }[k]; if (!S) continue;
       const w = String(v).trim().toLowerCase(), hit = S.find(x => x.toLowerCase() === (VALUES[w] || w)); if (hit) out[k] = hit; else bad.push(k);
@@ -43,7 +45,7 @@ const JSONKEYS = {
   layer_mm: 'layer', walls: 'walls', infill_pct: 'infill', pattern: 'pattern', top_layers: 'top', supports: 'support', brim_mm: 'brim', seam: 'seam', filament: 'filament',
   couche_mm: 'layer', parois: 'walls', remplissage_pct: 'infill', motif: 'pattern', couches_dessus: 'top', bordure_mm: 'brim', couture: 'seam' // French aliases
 };
-export function parseAI(text) {
+export function parseAI(text, layers = LAYERS) {
   let o = null;
   for (let i = text.indexOf('{'); i >= 0 && !o; i = text.indexOf('{', i + 1))
     for (let j = text.lastIndexOf('}'); j > i; j = text.lastIndexOf('}', j - 1)) {
@@ -62,5 +64,5 @@ export function parseAI(text) {
     if (/(sans|aucun|pas de|no|without)\s+supports?/.test(t)) raw.support = 'none'; else if (/support[^\n]{0,30}(arbre|arborescent|tree)|tree supports?/.test(t)) raw.support = 'tree'; else if (/supports?\s*:?\s*(oui|yes|activ|enabled|normal|classique)/.test(t)) raw.support = 'normal';
     if (/petg/.test(t) && !/pla\b/.test(t)) raw.filament = 'PETG Generic'; else if (/pla matte?/.test(t)) raw.filament = 'PLA Matte';
   }
-  return sanitize(raw);
+  return sanitize(raw, layers);
 }

@@ -2,7 +2,7 @@
 
 Print Atelier takes a large 3D artwork, cuts it into pieces that fit a Bambu Lab printer, and writes a Bambu Studio project with the print settings already filled in. It was made for a sculptor who is new to 3D printing. The interface is in English and French.
 
-![Print Atelier with an example totem cut into four pieces](docs/screenshot.png)
+![Print Atelier with an example totem cut into two pieces](docs/screenshot.png)
 
 ## What it does
 
@@ -23,7 +23,7 @@ Each release also has a portable `.exe`, a Linux AppImage, and `Print-Atelier-of
 
 ## Supported printers
 
-Bambu Lab A1 and A1 mini with a 0.4 mm nozzle, in PLA or PETG. To add one, edit the lists in `scripts/flatten_profiles.py`, run it, then add the bed size to `MACH` in `src/app.js`.
+Bambu Lab A2L, A1 and A1 mini with a 0.4 mm nozzle, in PLA or PETG. To add one, edit the lists in `scripts/flatten_profiles.py`, run it, then add the bed size to `MACH` in `src/app.js`.
 
 ## Develop
 

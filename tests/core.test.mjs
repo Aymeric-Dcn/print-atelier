@@ -12,6 +12,7 @@ import { sampleSolid } from '../src/core/sample.js';
 import { TEXT } from '../src/i18n.js';
 import { settingsPrompt } from '../src/prompts.js';
 
+const A2L = { size: [330, 320, 325] };
 const A1 = { size: [256, 256, 256] };
 const PROFILES = JSON.parse(readFileSync(new URL('../data/profiles.json', import.meta.url)));
 before(() => initCore(readFileSync(new URL('../node_modules/manifold-3d/manifold.wasm', import.meta.url))));
@@ -61,8 +62,16 @@ test('the .3mf holds one plate entry per plate and the chosen settings', () => {
   assert.equal(cfg.print_settings_id, '0.12mm Fine @BBL A1'); assert.equal(cfg.wall_loops, String(s.walls)); assert.equal(cfg.sparse_infill_density, '15%');
   assert.ok(cfg.different_settings_to_system[0].includes('wall_loops')); assert.equal(set.match(/<plate>/g).length, plates.length); assert.ok(set.includes('P &amp; 1'));
 });
+test('the A2L uses its own bed size and presets', () => {
+  assert.deepEqual([...PROFILES.A2L.mc.printable_area[2].split('x').map(Number), +PROFILES.A2L.mc.printable_height], A2L.size);
+  const m = sampleSolid(), cuts = planCuts(m, A2L); assert.equal(cuts.flat().length, 1); assert.equal(cutAll(m, cuts, 8).pieces.length, 2);
+  const layers = Object.keys(PROFILES.A2L.process); assert.ok(!layers.includes('0.28')); assert.equal(recommend('draft', [], layers).layer, '0.24');
+  assert.equal(parseAI('{"layer_mm":0.28}', layers).out.layer, '0.24');
+  const cfg = bambuConfig(PROFILES.A2L, recommend('fine', [], layers), 'PLA Basic', '#FFFFFF');
+  assert.equal(cfg.printer_settings_id, 'Bambu Lab A2L 0.4 nozzle'); assert.equal(cfg.print_settings_id, '0.12mm High Quality @BBL A2L');
+});
 test('every text exists in both languages', () => {
   const shape = o => Object.keys(o).sort().map(k => o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? [k, shape(o[k])] : [k, typeof o[k]]);
   assert.deepEqual(shape(TEXT.en), shape(TEXT.fr));
-  for (const l of ['en', 'fr']) assert.ok(settingsPrompt(l, { printer: 'A1', name: 'x', size: '1', pieces: [], filament: 'PLA Basic' }).includes('"layer_mm"'));
+  for (const l of ['en', 'fr']) assert.ok(settingsPrompt(l, { printer: 'A1', name: 'x', size: '1', pieces: [], filament: 'PLA Basic', layers: ['0.12', '0.20'] }).includes('"layer_mm"'));
 });
