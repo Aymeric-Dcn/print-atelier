@@ -1,6 +1,6 @@
 {
   "name": "print-atelier",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Cut large 3D artworks and turn them into ready-to-slice Bambu Studio projects.",
   "author": "Aymeric Duchene <aymeric.duchene@outlook.fr>",
