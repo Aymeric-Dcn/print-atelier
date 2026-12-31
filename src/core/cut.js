@@ -34,25 +34,32 @@ export function planCuts(m, P) {
 }
 
 const GAP = 0.15; // clearance around a dowel, on the radius
-function pegsFor(r, h, dia, avoid) { // r: rotated piece, cut at z = h
+export const PIN = 1.75; // thinnest connector: a bit of filament, cut by hand
+export const depthOf = d => Math.max(d * 1.5, 5); // hole depth on each side
+// A keyed (D-shaped) connector stops a lone piece from turning.
+const rod = (h, r, d, key) => { const c = MF.cylinder(h, r, r, 40, true); return key ? c.trimByPlane([-1, 0, 0], -(d * 0.28 + r - d / 2)) : c; };
+export const pegHole = (g, h) => rod(2 * g.depth + 1, g.d / 2 + GAP, g.d, g.key).translate([g.p[0], g.p[1], h]);
+export const pegName = g => g.d + (g.key ? 'D' : '');
+export function pegsFor(r, h, dia, avoid, comps = r.slice(h).decompose(), key = false) { // r: rotated piece, cut at z = h
   const found = [];
-  for (const comp of r.slice(h).decompose()) {
+  for (const comp of comps) {
     let got = null;
-    for (const d of [dia, 6, 4].filter((x, i, l) => x <= dia && l.indexOf(x) === i)) {
-      const depth = d * 1.5, ins = comp.offset(-(d / 2 + 2), 'Round', 2, 24);
+    for (const d of [dia, 6, 4, 3, PIN].filter((x, i, l) => x <= dia && l.indexOf(x) === i)) {
+      const depth = depthOf(d), wall = d < 4 ? 1.2 : 2, ins = comp.offset(-(d / 2 + wall), 'Round', 2, 24);
       if (ins.isEmpty()) continue;
       let c = ins.toPolygons().flat();
       const st = Math.max(1, Math.floor(c.length / 28)); c = c.filter((_, i) => i % st === 0);
       const bb = ins.bounds(); c.push([(bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2]);
       c = c.filter(p => {
         if (avoid(p, d)) return false;
-        const t = MF.cylinder(2 * depth + 3, d / 2 + 1.2, d / 2 + 1.2, 16, true).translate([p[0], p[1], h]);
+        const t = MF.cylinder(2 * depth + (d < 4 ? 2 : 3), d / 2 + wall * 0.6, d / 2 + wall * 0.6, 16, true).translate([p[0], p[1], h]);
         return r.intersect(t).volume() > 0.985 * t.volume();
       });
       if (!c.length) continue;
       let A = c[0], B = null, D = 0;
       for (const p of c) for (const q of c) { const e = Math.hypot(p[0] - q[0], p[1] - q[1]); if (e > D) { D = e; A = p; B = q; } }
-      got = (B && D > 1.6 * d ? [A, B] : [c[c.length - 1]]).map(p => ({ p, d, depth }));
+      got = (B && D > 1.6 * d + 1 ? [A, B] : [c[c.length - 1]]).map(p => ({ p, d, depth }));
+      if (key && got.length === 1 && d > PIN) got[0].key = true;
       break;
     }
     if (got) found.push(...got); else found.missing = (found.missing || 0) + 1;
@@ -81,8 +88,8 @@ export function cutAll(m, cuts, dia) { // dia = 0: no dowels
         };
         const pegs = pegsFor(r, at, dia, avoid); weak += pegs.missing || 0;
         for (const g of pegs) {
-          const h = MF.cylinder(2 * g.depth + 1, g.d / 2 + GAP, g.d / 2 + GAP, 40, true).translate([g.p[0], g.p[1], at]);
-          up = up.subtract(h); lo = lo.subtract(h); dowels[g.d] = (dowels[g.d] || 0) + 1;
+          const h = pegHole(g, at);
+          up = up.subtract(h); lo = lo.subtract(h); dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1;
         }
       }
       nx.push({ m: fromZ(lo, a), k: [...pc.k] }); const k = [...pc.k]; k[a]++; nx.push({ m: fromZ(up, a), k });
@@ -99,7 +106,8 @@ export function cutAll(m, cuts, dia) { // dia = 0: no dowels
   out.forEach((p, i) => { p.no = i + 1; });
   return { pieces: out, dowels, weak, dust };
 }
-export function dowelMesh(d) {
-  const L = d * 3 - 1, c = d * 0.1;
-  return MF.cylinder(c, d / 2 - c, d / 2, 40).add(MF.cylinder(L - 2 * c, d / 2, d / 2, 40).translate([0, 0, c])).add(MF.cylinder(c, d / 2, d / 2 - c, 40).translate([0, 0, L - c]));
+export function dowelMesh(name) { // '8', or '6D' for a keyed one
+  const d = parseFloat(name), L = 2 * depthOf(d) - 1, c = d * 0.1;
+  const m = MF.cylinder(c, d / 2 - c, d / 2, 40).add(MF.cylinder(L - 2 * c, d / 2, d / 2, 40).translate([0, 0, c])).add(MF.cylinder(c, d / 2, d / 2 - c, 40).translate([0, 0, L - c]));
+  return String(name).endsWith('D') ? m.trimByPlane([-1, 0, 0], -d * 0.28) : m;
 }
