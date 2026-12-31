@@ -5,14 +5,15 @@
 <style>/*CSS*/</style></head><body>
 <main class="app">
 <div class="stage" id="stage">
-  <header><h1 data-t="title"></h1><p id="dims" data-t="loading"></p><div class="lang" role="group" aria-label="Language"><button data-lang="en">EN</button><button data-lang="fr">FR</button></div></header>
-  <div id="wintools" role="group" data-l="winTools" hidden><button data-mode="translate" data-t="mMove"></button><button data-mode="rotate" data-t="mTurn"></button><button data-mode="scale" data-t="mSize"></button><button id="winflip" data-t="mFlip"></button><button id="winfit" data-t="mFit"></button><button id="windel" data-t="remove"></button></div>
+  <header><h1 data-t="title"></h1><p id="dims" data-t="loading"></p><div class="hist" role="group" data-l="history"><button id="undo" data-l="undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button><button id="redo" data-l="redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12h3"/></svg></button></div><div class="lang" role="group" aria-label="Language"><button data-lang="en">EN</button><button data-lang="fr">FR</button></div></header>
+  <div id="wintools" role="group" data-l="winTools" hidden><button data-mode="translate" data-t="mMove"></button><button data-mode="rotate" data-t="mTurn"></button><button data-mode="scale" data-t="mSize"></button><button id="winflip" data-t="mFlip"></button><button id="winbase" data-t="mBase"></button><button id="winfit" data-t="mFit"></button><button id="windel" data-t="remove"></button></div>
   <div class="view"><label id="exbox"><span data-t="spread"></span><input type="range" id="explode" min="0" max="100" value="35"></label><button id="recentre" data-t="recentre"></button></div>
-  <div id="busy" role="status" data-t="loading"></div>
+  <div id="busy" role="status"><div><p id="busytext" data-t="loading"></p><button id="stop" data-t="cancel" hidden></button></div></div>
 </div>
 <div class="side">
   <div id="update" hidden><div id="updatemsg" class="msg" role="status"></div><button id="restart" data-t="restart" style="margin-top:8px" hidden></button></div>
-  <section>
+  <nav id="tabs" role="tablist"><button role="tab" data-tab="art" data-t="hWork"></button><button role="tab" data-tab="cut" data-t="hCut"></button><button role="tab" data-tab="set" data-t="hSet"></button><button role="tab" data-tab="out" data-t="hOut"></button></nav>
+  <section data-step="art">
     <h2 data-t="hWork"></h2>
     <label class="drop" id="drop"><b data-t="drop"></b><span data-t="formats"></span><input class="vh" type="file" id="file" accept=".stl,.obj,.3mf,.glb"></label>
     <div id="loadmsg" class="msg" role="status"></div>
@@ -26,7 +27,7 @@
       <textarea id="idea" data-l="ideaLabel" data-p="ideaPh"></textarea>
       <button id="copyidea" style="margin-top:8px" data-t="copy"></button></details>
   </section>
-  <section>
+  <section data-step="cut">
     <h2 data-t="hCut"></h2>
     <h3 data-t="hTips"></h3>
     <p class="soft" data-t="tipsHelp"></p>
@@ -40,18 +41,20 @@
     <button class="main" id="docut" style="margin-top:14px" data-t="cut"></button>
     <ul id="pieces"></ul><div id="cutmsg" class="msg" role="status" hidden></div>
   </section>
-  <section>
+  <section data-step="set">
     <h2 data-t="hSet"></h2>
     <div class="seg" id="styles"></div>
-    <div class="two" id="fields"></div>
+    <p id="stylesum" class="soft"></p>
+    <details id="more"><summary data-t="more"></summary><div class="two" id="fields"></div></details>
     <details id="aibox" open><summary data-t="askAI"></summary>
       <p class="soft" data-t="askHelp"></p>
-      <button id="copyai" data-t="copy"></button>
+      <label class="f"><span data-t="need"></span><textarea id="need" data-p="needPh"></textarea></label>
+      <div class="row"><button id="copyai" data-t="copySet"></button><button id="saveai" data-t="saveSet"></button></div>
       <textarea id="aitext" style="margin-top:10px" data-l="aiLabel" data-p="aiLabel"></textarea>
       <button id="applyai" style="margin-top:8px" data-t="apply"></button>
       <div id="aimsg" class="msg" role="status" hidden></div></details>
   </section>
-  <section>
+  <section data-step="out">
     <h2 data-t="hOut"></h2>
     <p id="summary"></p>
     <button class="main" id="export" data-t="export"></button>
@@ -59,6 +62,7 @@
     <button id="openfile" data-t="openIn" style="margin-top:10px" hidden></button>
     <ol class="soft steps"><li data-t="o1"></li><li data-t="o2"></li><li data-t="o3"></li></ol>
   </section>
+  <button class="main" id="next"></button>
   <footer id="about" class="soft" hidden><span id="version"></span> <button id="checkupdate" data-t="checkUpd" hidden></button><div id="checkmsg" class="msg" role="status" hidden></div></footer>
 </div>
 </main>

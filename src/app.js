@@ -6,7 +6,7 @@ import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MF, free, initCore, sizeOf, tidy } from './core/mesh.js';
 import { PIN, cutAll, depthOf, dowelMesh, planCuts, usable } from './core/cut.js';
-import { detach, findTips, windowAt, windowFrame } from './core/tips.js';
+import { detach, findTips, toBase, windowAt, windowFrame } from './core/tips.js';
 import { analyse } from './core/analyse.js';
 import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, nearestLayer, parseAI, recommend, sanitize } from './core/settings.js';
 import { pack } from './core/pack.js';
@@ -19,7 +19,7 @@ import { modelPrompt, settingsPrompt } from './prompts.js';
 const $ = id => document.getElementById(id), AX = [0, 1, 2];
 const num = (x, d = 1) => x.toLocaleString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d }), cm = x => num(x / 10);
 const MACH = { A2L: { size: [330, 320, 325] }, A1: { size: [256, 256, 256] }, 'A1 mini': { size: [180, 180, 180] } };
-const S = { solid: null, name: 'Totem', body: null, wins: [], off: [], sel: -1, cuts: [[], [], []], res: null, set: null, style: 'fine', filament: 'PLA Basic' };
+const S = { solid: null, name: 'Totem', body: null, wins: [], off: [], sel: -1, cuts: [[], [], []], res: null, set: null, style: 'balanced', filament: 'PLA Basic' };
 const P = () => MACH[$('printer').value], prof = () => PROFILES[$('printer').value];
 // Messages are kept as functions, so they follow the language when it changes.
 const said = {};
@@ -71,6 +71,8 @@ function showPlanes() {
 }
 // Drag a cut directly on the artwork
 const ray = new THREE.Raycaster(); let drag = null;
+// The scroll wheel must never change a number by accident.
+addEventListener('wheel', () => { const e = document.activeElement; if (e && e.type === 'number') e.blur(); }, { passive: true, capture: true });
 const mouse = e => { const r = rd.domElement.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); };
 const along = (a, o) => { // point of axis a closest to the mouse ray
   const d = new THREE.Vector3().setComponent(a, 1), w = o.clone().sub(ray.ray.origin), k = d.dot(ray.ray.direction), n = 1 - k * k;
@@ -84,7 +86,7 @@ rd.domElement.addEventListener('pointerdown', e => {
   drag = { a, i, o: h.point.clone(), t, from: S.cuts[a][i] }; oc.enabled = false; rd.domElement.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
 }, true);
 rd.domElement.addEventListener('pointermove', e => { if (!drag) return; mouse(e); const t = along(drag.a, drag.o); if (t !== null) { setCut(drag.a, drag.i, drag.from + t - drag.t); listCuts(); } });
-for (const n of ['pointerup', 'pointercancel']) rd.domElement.addEventListener(n, () => { if (drag) { drag = null; oc.enabled = true; } });
+for (const n of ['pointerup', 'pointercancel']) rd.domElement.addEventListener(n, () => { if (drag) { drag = null; oc.enabled = true; mark(); } });
 
 /* ----- Cuts ----- */
 const plan = () => tidy(() => planCuts(S.body, P()));
@@ -104,16 +106,17 @@ function listCuts(rebuild) {
   $('docut').disabled = !n && !S.off.length; $('docut').textContent = t(S.res ? 'editCuts' : 'cut');
   $('autocut').disabled = $('addcut').disabled = !!S.res;
   $('cuts').querySelectorAll('input,button').forEach(e => { e.disabled = !!S.res; });
-  listWins();
+  listWins(); tabMarks(); mark();
 }
-$('cuts').addEventListener('input', e => { const [a, i] = e.target.dataset.cut.split(',').map(Number), b = S.body.boundingBox(); setCut(a, i, b.min[a] + e.target.value / 1000 * (b.max[a] - b.min[a])); listCuts(); });
+$('cuts').addEventListener('change', () => { sliding = false; mark(); });
+$('cuts').addEventListener('input', e => { sliding = true; const [a, i] = e.target.dataset.cut.split(',').map(Number), b = S.body.boundingBox(); setCut(a, i, b.min[a] + e.target.value / 1000 * (b.max[a] - b.min[a])); listCuts(); });
 $('cuts').addEventListener('click', e => { const d = e.target.dataset.del; if (!d) return; const [a, i] = d.split(',').map(Number); S.own = true; S.cuts[a].splice(i, 1); showPlanes(); listCuts(); });
 $('addcut').onclick = () => { // split the longest segment
   const b = S.body.boundingBox(); let best = [0, 0, 0];
   [2, 0, 1].forEach(a => { const l = [b.min[a], ...[...S.cuts[a]].sort((x, y) => x - y), b.max[a]]; l.forEach((v, i) => { if (i && v - l[i - 1] > best[0] + 0.01) best = [v - l[i - 1], a, (v + l[i - 1]) / 2]; }); });
   S.own = true; S.cuts[best[1]].push(best[2]); showPlanes(); listCuts(); };
 $('autocut').onclick = () => { S.own = false; S.cuts = plan(); showPlanes(); listCuts(); };
-const work = (key, fn) => new Promise(r => { $('busy').textContent = t(key); $('busy').hidden = false; setTimeout(async () => { try { r(await fn()); } catch (e) { console.error(e); r({ error: e }); } finally { $('busy').hidden = true; } }, 40); });
+const work = (key, fn) => new Promise(r => { $('busytext').textContent = t(key); $('busy').hidden = false; setTimeout(async () => { try { r(await fn()); } catch (e) { console.error(e); r({ error: e }); } finally { $('busy').hidden = true; } }, 40); });
 async function cut() {
   const r = await work('wCut', () => tidy(() => {
     const dia = +$('dowel').value, tips = [], dowels = {}; let m = S.solid, weak = 0;
@@ -184,16 +187,23 @@ async function applyWins() {
 function listWins() {
   if ($('wins').childElementCount !== S.wins.length || listWins.lang !== getLang()) {
     listWins.lang = getLang();
-    $('wins').innerHTML = S.wins.map((_, i) => `<div class="win"><button data-win="${i}"></button><button data-rm="${i}" aria-label="${t('removeLabel')}">${t('remove')}</button><div class="two size"><label class="f">${t('winW')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-w"></label><label class="f">${t('winH')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-h"></label></div></div>`).join('');
+    $('wins').innerHTML = S.wins.map((_, i) => `<div class="win"><button data-win="${i}"></button><button data-rm="${i}" aria-label="${t('removeLabel')}">${t('remove')}</button><div class="two size"><label class="f">${t('winW')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-w"></label><label class="f">${t('winH')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-h"></label></div><div class="move"><button data-slide="1">${t('toTip')}</button><button data-slide="-1">${t('toBody')}</button></div></div>`).join('');
   }
-  S.wins.forEach((w, i) => { const e = $('wins').children[i], on = i === S.sel; e.classList.toggle('bad', w.state !== 'ok'); e.children[0].setAttribute('aria-pressed', on); e.children[0].textContent = w.state === 'ok' ? t('win', i + 1, cm(w.length)) : t(w.state === 'empty' ? 'winEmpty' : 'winPartial', i + 1); e.children[2].hidden = !on; for (const k of ['w', 'h']) if (document.activeElement !== $(`w-${i}-${k}`)) $(`w-${i}-${k}`).value = Math.round(w[k]) / 10; });
+  S.wins.forEach((w, i) => { const e = $('wins').children[i], on = i === S.sel; e.classList.toggle('bad', w.state !== 'ok'); e.children[0].setAttribute('aria-pressed', on); e.children[0].textContent = w.state === 'ok' ? t('win', i + 1, cm(w.length)) : t(w.state === 'empty' ? 'winEmpty' : 'winPartial', i + 1); e.children[2].hidden = e.children[3].hidden = !on; for (const k of ['w', 'h']) if (document.activeElement !== $(`w-${i}-${k}`)) $(`w-${i}-${k}`).value = Math.round(w[k]) / 10; });
   $('wins').querySelectorAll('input,button').forEach(e => { e.disabled = !!S.res; }); $('findtips').disabled = $('picktip').disabled = !!S.res;
 }
 const removeWin = i => { S.wins.splice(i, 1); S.sel = S.wins.length ? Math.min(i, S.wins.length - 1) : -1; applyWins(); };
-$('wins').addEventListener('click', e => { const { win, rm } = e.target.dataset; if (win) select(+win === S.sel ? -1 : +win); if (rm) removeWin(+rm); });
+$('wins').addEventListener('click', e => { const { win, rm, slide } = e.target.dataset; if (slide) slideWin(+slide); if (win) select(+win === S.sel ? -1 : +win); if (rm) removeWin(+rm); });
 $('wins').addEventListener('change', e => { const [, i, k] = e.target.id.split('-'), v = parseFloat(e.target.value) * 10; if (v >= 2 && v <= 1000) S.wins[i][k] = v; applyWins(); });
 $('winflip').onclick = () => { const w = S.wins[S.sel]; w.n = w.n.map(x => -x); applyWins(); };
-$('winfit').onclick = async () => { const w = S.wins[S.sel], b = await work('wFind', () => windowAt(S.solid, w.q, Math.min(w.w, w.h), w.n)); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); };
+$('winfit').onclick = async () => { const w = S.wins[S.sel], b = await work('wFind', () => windowAt(S.solid, w.q, Math.max(w.w, w.h), w.n)); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); };
+// One small step along the limb, turning with it when a clean cut exists there.
+async function slideWin(dir) {
+  const w = S.wins[S.sel], d = Math.max(1, Math.min(w.w, w.h) / 8) * dir, q = w.q.map((x, i) => x + w.n[i] * d), b = await work('wFind', () => windowAt(S.solid, q, Math.max(w.w, w.h), w.n));
+  const good = b && !b.error && b.w < w.w * 1.25 && b.h < w.h * 1.25;
+  if (good) Object.assign(w, b); else { w.q = q; w.w *= 1.1; w.h *= 1.1; } await applyWins();
+}
+$('winbase').onclick = async () => { const w = S.wins[S.sel], b = await work('wFind', () => tidy(() => { const s = windowAt(S.solid, w.q, Math.max(w.w, w.h), w.n); return s && toBase(S.solid, s, Math.max(...sizeOf(S.solid))); })); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); };
 $('windel').onclick = () => removeWin(S.sel);
 $('findtips').onclick = async () => {
   setPick(false); const f = await work('wFind', () => findTips(S.solid)); if (f.error) return say('winmsg', () => t('noTips'), true);
@@ -219,11 +229,11 @@ const OPTIONS = { filament: FILAMENTS, layer: LAYERS, pattern: PATTERNS, support
 function buildFields() {
   const colour = $('colour') ? $('colour').value : '#ffffff';
   $('fields').innerHTML = FIELDS.map(k => `<label class="f">${t('fields')[k]}${OPTIONS[k] ? `<select id="s-${k}">${(k === 'layer' ? layers() : OPTIONS[k]).map(v => `<option value="${v}">${t(k)[v]}</option>`).join('')}</select>` : `<input type="number" id="s-${k}" min="${LIM[k][0]}" max="${LIM[k][1]}">`}</label>`).join('') + `<label class="f">${t('colour')}<input type="color" id="colour" value="${colour}" style="height:44px;padding:4px"></label>`;
-  $('styles').innerHTML = Object.keys(STYLES).map(k => `<button data-style="${k}">${t('styles')[k]}</button>`).join('');
+  $('styles').innerHTML = Object.keys(STYLES).map(k => `<button data-style="${k}"><b>${t('styles')[k]}</b><small>${t('styleHint')[k]}</small></button>`).join('');
 }
 function fill() {
   $('s-filament').value = S.filament; for (const k in S.set) $('s-' + k).value = S.set[k];
-  $('styles').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.style === S.style)); summary();
+  $('styles').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.style === S.style)); $('stylesum').textContent = t('styleSum', num(+S.set.layer, 2), S.set.walls, S.set.infill); summary(); mark();
 }
 function summary() {
   const s = S.set, v = infos.reduce((a, i) => { const sh = Math.min(i.volume, i.surface * (s.walls * 0.42)); return a + sh + (i.volume - sh) * s.infill / 100; }, 0) / 1000;
@@ -237,16 +247,20 @@ function refresh() {
   dims(); $('height').value = Math.round(s[2]) / 10;
   if (S.style) S.set = recommend(S.style, infos, layers()); fill(); listCuts();
 }
-$('styles').onclick = e => { const k = e.target.dataset.style; if (!k) return; S.style = k; S.set = recommend(k, infos, layers()); fill(); };
+$('styles').onclick = e => { const b = e.target.closest('[data-style]'), k = b && b.dataset.style; if (!k) return; S.style = k; S.set = recommend(k, infos, layers()); fill(); };
 $('fields').addEventListener('change', e => { const k = e.target.id.slice(2); if (e.target.id === 'colour') return;
   const { out } = sanitize({ [k]: e.target.value }, layers()); if (k === 'filament') { S.filament = out.filament; store('filament', S.filament); } else if (k in out) { S.set[k] = out[k]; S.style = null; } fill(); });
 
 /* ----- AI advice ----- */
-const copy = async (btn, text) => { let ok = true; try { await navigator.clipboard.writeText(text); } catch (e) { const a = document.createElement('textarea'); a.value = text; document.body.append(a); a.select(); try { ok = document.execCommand('copy'); } catch (x) { ok = false; } a.remove(); } btn.textContent = t(ok ? 'copied' : 'copyNo'); setTimeout(() => { btn.textContent = t('copy'); }, 1800); };
-$('copyai').onclick = e => copy(e.target, settingsPrompt(getLang(), {
-  printer: $('printer').value, layers: layers(), name: S.name, size: sizeOf(S.solid).map(cm).join(' x '), filament: S.filament,
+const copy = async (btn, text) => { let ok = true; try { await navigator.clipboard.writeText(text); } catch (e) { const a = document.createElement('textarea'); a.value = text; document.body.append(a); a.select(); try { ok = document.execCommand('copy'); } catch (x) { ok = false; } a.remove(); } btn.textContent = t(ok ? 'copied' : 'copyNo'); setTimeout(() => { btn.textContent = t(btn.dataset.t); }, 1800); };
+const connectors = () => S.res ? Object.entries(S.res.dowels).map(([k, n]) => `${n} x ${num(parseFloat(k), 2)} mm`).join(', ') : '';
+const review = () => settingsPrompt(getLang(), {
+  printer: $('printer').value, layers: layers(), name: S.name, size: sizeOf(S.solid).map(cm).join(' x '), filament: S.filament, need: $('need').value.trim(), connectors: connectors(),
+  config: bambuConfig(prof(), S.set, S.filament, $('colour').value.toUpperCase()),
   pieces: infos.map(i => ({ size: i.size.map(cm).join(' x '), volume: Math.round(i.volume / 1000), base: cm(i.base / 10), over: cm(i.over / 10) }))
-}));
+});
+$('copyai').onclick = e => copy(e.target, review());
+$('saveai').onclick = async () => { try { if (await save(fileName() + ' - ' + t('setFile') + '.txt', review())) say('aimsg', () => t('ready1')); } catch (e) { say('aimsg', () => t('saveBad'), true); } };
 $('copyidea').onclick = e => copy(e.target, modelPrompt(getLang(), $('idea').value.trim() || $('idea').placeholder));
 $('applyai').onclick = () => {
   const { out, bad } = parseAI($('aitext').value, layers()), ks = Object.keys(out);
@@ -258,18 +272,28 @@ $('applyai').onclick = () => {
 
 /* ----- Loading ----- */
 const ground = m => { const b = m.boundingBox(); return m.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]]); };
-function setSolid(m) {
-  const old = [S.solid, S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : []), m]; S.others = null; dropRes(); S.solid = tidy(() => ground(m)); S.body = S.solid; S.wins = []; S.off = []; S.sel = -1; S.own = false; S.pick = false; free(...old);
-  S.cuts = plan(); if (!S.style) S.style = 'fine'; $('pieces').innerHTML = ''; say('cutmsg'); say('aimsg'); say('winmsg'); show(); refresh(); recentre();
+// `same` = { k, turn }: the same artwork, resized by k or turned; cuts and extremities follow it.
+async function setSolid(m, same) {
+  const old = [S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : [])].filter(x => x && x !== S.solid), b = m.boundingBox();
+  const shift = [-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]], next = tidy(() => ground(m));
+  dropRes(); S.others = null; if (m !== S.solid) free(m); S.solid = next; S.body = next; S.off = []; free(...old);
+  if (same) {
+    const { k = 1, turn = v => v } = same, dir = v => turn(v);
+    S.wins = S.wins.map(w => ({ ...w, q: turn(w.q).map((x, i) => x * k + shift[i]), n: dir(w.n), u: dir(w.u), w: w.w * k, h: w.h * k, width: w.width && w.width * k }));
+    if (S.own && !same.turn) S.cuts = S.cuts.map(l => l.map(c => c * k)); else S.own = false;
+  } else { S.wins = []; S.own = false; S.sel = -1; say('aimsg'); say('winmsg'); }
+  setPick(false); if (!S.style && !same) S.style = 'balanced'; $('pieces').innerHTML = ''; say('cutmsg');
+  if (!S.own) S.cuts = plan(); if (S.wins.length) await applyWins(); else { show(); refresh(); } recentre();
 }
 // Reading runs in a worker: the window stays alive, and a crash there is only an error message.
 let wasm = null;
 const inWorker = msg => new Promise((ok, no) => {
   const url = URL.createObjectURL(new Blob([READER], { type: 'text/javascript' })), w = new Worker(url);
-  const end = f => { w.terminate(); URL.revokeObjectURL(url); f(); };
+  const end = f => { w.terminate(); URL.revokeObjectURL(url); $('stop').hidden = true; f(); };
+  $('stop').hidden = false; $('stop').onclick = () => end(() => no(new Error('cancelled')));
   w.onmessage = ({ data: d }) => {
     if (d.done) end(() => ok(d.done)); else if (d.error) end(() => no(new Error(d.error)));
-    else $('busy').textContent = d.progress < 1 ? `${t('wRead')} ${Math.floor(d.progress * 100)} %` : t('wClean');
+    else $('busytext').textContent = d.progress < 1 ? `${t('wRead')} ${Math.floor(d.progress * 100)} %` : t('wClean');
   };
   w.onerror = e => { e.preventDefault(); end(() => no(new Error('heavy'))); };
   w.postMessage({ wasm, ...msg }, msg.soup ? [msg.soup.buffer] : []);
@@ -291,6 +315,7 @@ async function readFile(f) {
 }
 async function load(f) {
   if (!f) return; const r = await work('wRead', () => readFile(f));
+  if (r.error && r.error.message === 'cancelled') return say('loadmsg', () => t('cancelled'));
   if (r.error) return say('loadmsg', () => t({ format: 'eFormat', open: 'eOpen', empty: 'eEmpty', heavy: 'eHeavy' }[r.error.message] || 'eRead'), true);
   S.name = f.name.replace(/\.[^.]+$/, ''); let m = r.m;
   const metres = Math.max(...sizeOf(m)) < 5, lost = r.lost > 0.001; if (metres) m = m.scale(1000);
@@ -299,10 +324,72 @@ async function load(f) {
 }
 $('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
 for (const n of ['dragover', 'dragleave', 'drop']) addEventListener(n, e => { e.preventDefault(); $('drop').classList.toggle('on', n === 'dragover'); if (n === 'drop') load(e.dataTransfer.files[0]); });
-$('height').onchange = () => { const h = parseFloat($('height').value) * 10, c = sizeOf(S.solid)[2]; if (h >= 5 && h <= 3000 && Math.abs(h - c) > 0.05) setSolid(S.solid.scale(h / c)); else $('height').value = Math.round(c) / 10; };
-$('printer').onchange = () => { store('printer', $('printer').value); buildFields(); if (!S.style) S.set.layer = nearestLayer(S.set.layer, layers()); setSolid(S.solid); };
-document.querySelectorAll('[data-rot]').forEach(b => { b.onclick = () => { const r = [0, 0, 0]; r[b.dataset.rot] = 90; setSolid(S.solid.rotate(r)); }; });
+$('height').onchange = () => { const h = parseFloat($('height').value) * 10, c = sizeOf(S.solid)[2]; if (h >= 5 && h <= 3000 && Math.abs(h - c) > 0.05) setSolid(S.solid.scale(h / c), { k: h / c }); else $('height').value = Math.round(c) / 10; };
+$('printer').onchange = () => { store('printer', $('printer').value); buildFields(); if (!S.style) S.set.layer = nearestLayer(S.set.layer, layers()); if (!S.own) S.cuts = plan(); reset(); show(); };
+document.querySelectorAll('[data-rot]').forEach(b => { b.onclick = () => { const a = +b.dataset.rot, r = [0, 0, 0]; r[a] = 90; const turn = v => a === 0 ? [v[0], -v[2], v[1]] : a === 1 ? [v[2], v[1], -v[0]] : [-v[1], v[0], v[2]]; setSolid(S.solid.rotate(r), { turn }); }; });
 $('explode').oninput = spread; $('recentre').onclick = recentre;
+
+/* ----- History and saved session ----- */
+let sliding = false, marking = 0, moving = false; const hist = []; let pos = -1;
+const ids = new WeakMap(); let nextId = 0; const idOf = m => { if (!ids.has(m)) ids.set(m, ++nextId); return ids.get(m); };
+const state = () => ({ name: S.name, wins: S.wins.map(({ q, n, u, w, h, width, state, length }) => ({ q, n, u, w, h, width, state, length })), cuts: S.cuts, own: !!S.own, set: S.set, style: S.style, filament: S.filament, printer: $('printer').value, dowel: $('dowel').value, cut: !!S.res });
+// Remembers the current state once things settle; identical states are not repeated.
+function mark() { clearTimeout(marking); if (!moving) marking = setTimeout(record, 120); }
+function record() {
+  if (moving || !S.solid || !S.set) return; if (drag || sliding || gizmo.dragging || !$('busy').hidden) return mark();
+  const json = JSON.stringify(state()), id = idOf(S.solid), top = hist[pos]; if (top && top.json === json && top.id === id) return;
+  const gone = hist.splice(pos + 1); hist.push({ json, id, solid: S.solid }); while (hist.length > 60) gone.push(hist.shift()); pos = hist.length - 1;
+  const used = new Set([S.solid, S.body, ...hist.map(h => h.solid)]); free(...gone.map(h => h.solid).filter(m => !used.has(m))); arrows(); keep();
+}
+const arrows = () => { $('undo').disabled = pos <= 0; $('redo').disabled = pos >= hist.length - 1; };
+async function restore(solid, s) {
+  moving = true; clearTimeout(marking);
+  try {
+    const old = [S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : [])].filter(x => x && x !== S.solid), same = solid === S.solid;
+    dropRes(); S.others = null; S.solid = S.body = solid; S.off = []; free(...old); setPick(false); $('pieces').innerHTML = ''; say('cutmsg'); say('winmsg'); say('aimsg');
+    $('printer').value = s.printer; $('dowel').value = s.dowel; buildFields();
+    Object.assign(S, { name: s.name, wins: s.wins, cuts: s.cuts, own: true, set: s.set, style: s.style, filament: s.filament }); if (S.sel >= S.wins.length) S.sel = -1;
+    if (S.wins.length) await applyWins(); else { show(); refresh(); } S.own = s.own; if (!same) recentre();
+    if (s.cut) await cut();
+  } finally { moving = false; arrows(); }
+}
+async function step(d) { if (moving || !$('busy').hidden || !hist[pos + d]) return; clearTimeout(marking); if (d < 0) { record(); clearTimeout(marking); } if (!hist[pos + d]) return; pos += d; await restore(hist[pos].solid, JSON.parse(hist[pos].json)); keep(); }
+$('undo').onclick = () => step(-1); $('redo').onclick = () => step(1);
+addEventListener('keydown', e => {
+  const typing = /^(TEXTAREA|INPUT)$/.test(e.target.tagName) && !/range|color/.test(e.target.type), k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && !typing && (k === 'z' || k === 'y')) { e.preventDefault(); step(k === 'y' || e.shiftKey ? 1 : -1); }
+  else if (k === 'escape') { if (S.pick) { setPick(false); say('winmsg'); } else if (gizmo.dragging) gizmo.reset(); else if (S.sel >= 0 && !S.res) select(-1); }
+  else if ((k === 'delete' || k === 'backspace') && !typing && S.sel >= 0 && !S.res) { e.preventDefault(); removeWin(S.sel); }
+});
+// The work is kept in this browser or app, and comes back after an update, a reload or a crash.
+const db = () => new Promise((ok, no) => { const r = indexedDB.open('atelier', 1); r.onupgradeneeded = () => r.result.createObjectStore('work'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const tx = async (mode, f) => { const d = await db(); try { return await new Promise((ok, no) => { const q = d.transaction('work', mode), r = f(q.objectStore('work')); q.oncomplete = () => ok(r && r.result); q.onerror = q.onabort = () => no(q.error); }); } finally { d.close(); } };
+let keeping = 0, keptId = 0; const keep = () => { clearTimeout(keeping); keeping = setTimeout(keepNow, 700); };
+async function keepNow() {
+  clearTimeout(keeping); const h = hist[pos]; if (!h || (S.sample === h.id && pos === 0)) return;
+  try {
+    if (keptId !== h.id) { const g = h.solid.getMesh(); if (g.numProp !== 3) return; await tx('readwrite', o => { o.put({ V: g.vertProperties, T: g.triVerts, id: h.id }, 'mesh'); return o.put(h.json, 'state'); }); keptId = h.id; }
+    else await tx('readwrite', o => o.put(h.json, 'state'));
+  } catch (e) { console.warn('Work not kept:', e && e.message); }
+}
+async function resume() {
+  if (store('opening')) { store('opening', ''); return false; } // the last attempt never finished: start fresh
+  try {
+    const json = await tx('readonly', o => o.get('state')), g = json && await tx('readonly', o => o.get('mesh')); if (!g) return false;
+    store('opening', '1'); const m = new MF(new MF._Mesh({ numProp: 3, vertProperties: g.V, triVerts: g.T })); if (m.isEmpty()) throw new Error('empty');
+    await restore(m, JSON.parse(json)); say('loadmsg', () => t('resumed')); return true;
+  } catch (e) { console.warn('Work not resumed:', e && e.message); return false; } finally { store('opening', ''); }
+}
+
+/* ----- Steps ----- */
+const TABS = ['art', 'cut', 'set', 'out'], TITLE = { art: 'hWork', cut: 'hCut', set: 'hSet', out: 'hOut' }; let tab = 'art';
+function go(k) {
+  tab = k; document.querySelectorAll('[data-step]').forEach(e => { e.hidden = e.dataset.step !== k; }); document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === k));
+  const n = TABS[TABS.indexOf(k) + 1]; $('next').hidden = !n; if (n) $('next').textContent = t('next', t(TITLE[n])); if (k !== 'cut' && S.pick) { setPick(false); say('winmsg'); }
+}
+const tabMarks = () => document.querySelector('[data-tab=cut]').classList.toggle('warn', !S.res && (tooBig().some(Boolean) || S.wins.some(w => w.state && w.state !== 'ok')));
+document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { go(b.dataset.tab); if (innerWidth > 860) scrollTo(0, 0); }; });
+$('next').onclick = () => { go(TABS[TABS.indexOf(tab) + 1]); if (innerWidth > 860) scrollTo(0, 0); };
 
 /* ----- Export ----- */
 function project() {
@@ -311,10 +398,11 @@ function project() {
   const pl = pack([...pcs, ...dw].map(p => ({ ...p, size: sizeOf(p.m) })), P());
   return { n: pl.length, data: build3mf(pl, P(), bambuConfig(prof(), S.set, S.filament, $('colour').value.toUpperCase()), S.name) };
 }
+const fileName = () => S.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'artwork';
 // Returns true once saved, false if the user cancelled.
 async function save(name, data) {
   if (window.desktop) return window.desktop.save(name, data);
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'model/3mf' })); a.download = name; a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.txt') ? 'text/plain' : 'model/3mf' })); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000); return true;
 }
 $('export').onclick = async () => {
@@ -323,7 +411,7 @@ $('export').onclick = async () => {
   const U = usable(P()); if (parts().some(m => sizeOf(m).some((v, i) => v > U[i] + 0.05))) return say('outmsg', () => t('eBig'), true);
   const r = await work('wFile', () => tidy(project)); if (r.error) return say('outmsg', () => t('eFile'), true);
   if (r.n > 36) return say('outmsg', () => t('ePlates', r.n), true);
-  const fn = (S.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'artwork') + '.3mf';
+  const fn = fileName() + '.3mf';
   try { if (!await save(fn, r.data)) return say('outmsg', () => t('saveNo')); } catch (e) { console.error(e); return say('outmsg', () => t('saveBad'), true); }
   say('outmsg', () => t('ready', fn, r.n)); $('openfile').hidden = !window.desktop;
 };
@@ -334,7 +422,7 @@ if (window.desktop && window.desktop.info) window.desktop.info().then(({ version
   $('about').hidden = false; $('version').textContent = `Print Atelier ${version}`; if (!updates) return;
   $('checkupdate').hidden = false;
   window.desktop.onUpdate(u => { $('update').hidden = false; $('restart').hidden = u.state !== 'ready'; say('updatemsg', () => u.state === 'ready' ? t('update', u.version) : t('updLoading', u.percent)); });
-  $('restart').onclick = () => window.desktop.installUpdate();
+  $('restart').onclick = async () => { await keepNow(); window.desktop.installUpdate(); };
   $('checkupdate').onclick = async () => {
     $('checkupdate').disabled = true; say('checkmsg', () => t('updChecking')); const r = await window.desktop.checkUpdate();
     say('checkmsg', () => t({ none: 'updNone', ready: 'updReady', busy: 'updChecking' }[r] || 'updError')); $('checkupdate').disabled = false;
@@ -348,13 +436,14 @@ function applyLang(l) {
   document.querySelectorAll('[data-p]').forEach(e => { e.placeholder = t(e.dataset.p); });
   document.querySelectorAll('[data-l]').forEach(e => e.setAttribute('aria-label', t(e.dataset.l)));
   document.querySelectorAll('[data-lang]').forEach(e => e.setAttribute('aria-pressed', e.dataset.lang === getLang()));
-  buildFields(); for (const [id, m] of Object.entries(said)) if (m) say(id, ...m);
-  if (S.solid) { dims(); fill(); listCuts(true); if (S.res) showPieces(); }
+  $('undo').title = t('undo') + ' (Ctrl+Z)'; $('redo').title = t('redo') + ' (Ctrl+Y)'; go(tab); buildFields(); for (const [id, m] of Object.entries(said)) if (m) say(id, ...m);
+  if (S.solid && S.set) { dims(); fill(); listCuts(true); if (S.res) showPieces(); }
 }
 document.querySelectorAll('[data-lang]').forEach(b => { b.onclick = () => applyLang(b.dataset.lang); });
 (async () => {
   const pr = store('printer'), d = store('dowel'), f = store('filament');
   setMode('translate'); if (MACH[pr]) $('printer').value = pr; if (['0', '6', '8', '10'].includes(d)) $('dowel').value = d; if (FILAMENTS.includes(f)) S.filament = f;
   say('loadmsg', () => t('example')); applyLang(store('lang') || (navigator.language.startsWith('fr') ? 'fr' : 'en'));
-  wasm = Uint8Array.from(atob(WASM64), c => c.charCodeAt(0)); await initCore(wasm); setSolid(sampleSolid()); $('busy').hidden = true;
-})().catch(e => { console.error(e); $('busy').textContent = t('eStart'); });
+  wasm = Uint8Array.from(atob(WASM64), c => c.charCodeAt(0)); await initCore(wasm);
+  if (!await resume()) { await setSolid(sampleSolid()); S.sample = idOf(S.solid); } $('busy').hidden = true; mark();
+})().catch(e => { console.error(e); $('busytext').textContent = t('eStart'); });
