@@ -1,5 +1,6 @@
 // Print settings: presets, limits, and reading them back from an AI answer.
 export const STYLES = {
+  balanced: { layer: '0.20', walls: 3, infill: 10, pattern: 'gyroid', top: 5 },
   draft: { layer: '0.28', walls: 2, infill: 10, pattern: 'grid', top: 4 },
   fine: { layer: '0.12', walls: 3, infill: 15, pattern: 'gyroid', top: 6 },
   strong: { layer: '0.20', walls: 5, infill: 25, pattern: 'gyroid', top: 6 }
