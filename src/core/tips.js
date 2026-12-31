@@ -1,0 +1,162 @@
+// Extremities (horns, ears, fingers): find them, choose the plane that detaches each one,
+// and separate only that part, with a connector in both sides.
+import { CS, MF, sizeOf, tidy } from './mesh.js';
+import { depthOf, pegHole, pegName, pegsFor } from './cut.js';
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], len = a => Math.hypot(...a);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = len(a) || 1; return a.map(x => x / l); };
+
+// Frame with its origin at q and its z axis along n.
+function frame(q, n, up) {
+  if (up) up = add(up, n, -dot(up, n));
+  const u = up && len(up) > 1e-3 ? unit(up) : unit(cross(Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], n)), v = cross(n, u);
+  return {
+    u, v,
+    into: [u[0], v[0], n[0], 0, u[1], v[1], n[1], 0, u[2], v[2], n[2], 0, -dot(u, q), -dot(v, q), -dot(n, q), 1],
+    back: [...u, 0, ...v, 0, ...n, 0, ...q, 1],
+    world: p => add(add(q, u, p[0]), v, p[1])
+  };
+}
+const within = (polys, x, y) => { let c = false; for (const p of polys) for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
+const crop = (m, q, R) => m.intersect(MF.sphere(R, 32).translate(q));
+
+// The part of the cross-section that holds q: area, centre and size. Null if q is outside or the section leaves the crop.
+function section(local, q, n, R) {
+  const f = frame(q, n);
+  for (const comp of local.transform(f.into).slice(0).decompose()) {
+    const P = comp.toPolygons(); if (!within(P, 0, 0)) continue;
+    let A = 0, cx = 0, cy = 0, far = 0;
+    for (const p of P) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length], w = a[0] * b[1] - b[0] * a[1]; A += w / 2; cx += (a[0] + b[0]) * w / 6; cy += (a[1] + b[1]) * w / 6; far = Math.max(far, Math.hypot(...a)); }
+    return far > 0.95 * R || A <= 0 ? null : { area: A, c: f.world([cx / A, cy / A]), far, comp, f, holds: within(P, cx / A, cy / A) };
+  }
+  return null;
+}
+// Smallest cross-section through the limb around q.
+function fit(m, q, n, width) {
+  const R = width * 2.5 + 5, local = crop(m, q, R); let best = null;
+  const seek = (axis, spread, count) => {
+    const f = frame([0, 0, 0], axis).back; let out = null;
+    for (let i = 0; i < count; i++) { // spiral over a cone around the axis
+      const a = spread * Math.sqrt(i / count), b = i * 2.39996, s = Math.sin(a), d = [s * Math.cos(b), s * Math.sin(b), Math.cos(a)];
+      const w = unit([0, 1, 2].map(k => f[k] * d[0] + f[4 + k] * d[1] + f[8 + k] * d[2]));
+      const c = tidy(() => { const x = section(local, q, w, R); return x && { area: x.area, c: x.c, holds: x.holds }; });
+      if (c && (!out || c.area < out.area)) out = { ...c, n: w };
+    }
+    return out;
+  };
+  for (const [spread, count] of n ? [[0.7, 30], [0.2, 14]] : [[1.5, 70], [0.4, 24], [0.12, 12]]) {
+    const o = seek(best ? best.n : n || [0, 0, 1], spread, count); if (!o && !best) return null;
+    if (o) best = o; if (best.holds) q = best.c;
+  }
+  const s = section(local, q, best.n, R); return s && { q, n: best.n, width: 2 * Math.sqrt(s.area / Math.PI) };
+}
+
+/* A cutting window: centre q, direction n (towards the detached side), upright u, width w and
+   height h. Only material that crosses the window is cut; the rest of the artwork is untouched. */
+export function windowFrame(t) { const f = frame(t.q, t.n, t.u); return { u: f.u, v: f.v, back: f.back }; }
+function split(m, t) {
+  const f = frame(t.q, t.n, t.u), [up, lo] = m.splitByPlane(t.n, dot(t.n, t.q)), comps = up.decompose().filter(c => c.volume() > 0), taken = [], others = []; let partial = false;
+  for (const c of comps) {
+    const s = c.transform(f.into).slice(0.02); if (s.area() < 0.05) { others.push(c); continue; }
+    const b = s.bounds(), e = 0.05, inX = b.min[0] >= -t.w / 2 - e && b.max[0] <= t.w / 2 + e, inY = b.min[1] >= -t.h / 2 - e && b.max[1] <= t.h / 2 + e;
+    if (inX && inY) { if (c.volume() >= 1) taken.push(c); else others.push(c); continue; }
+    others.push(c); if (s.intersect(CS.square([t.w, t.h], true)).area() > 0.5) partial = true;
+  }
+  return { f, lo, taken, others, partial };
+}
+const measure = s => { let length = 0, volume = 0; for (const c of s.taken) { length = Math.max(length, c.transform(s.f.into).boundingBox().max[2]); volume += c.volume(); } return { length, volume }; };
+
+// What a window does: 'ok' with what it detaches, 'partial' when it is too small or badly placed, 'empty' when it touches nothing.
+export const inspect = (m, t) => tidy(() => { const s = split(m, t), r = measure(s); return { state: s.partial ? 'partial' : s.taken.length ? 'ok' : 'empty', ...r, pieces: s.partial ? [] : s.taken }; });
+
+// Best window around a point inside a limb, or null when nothing separates cleanly there.
+export const windowAt = (m, q, width, n = null, maxShare = 0.5) => tidy(() => {
+  const t = fit(m, q, n, width); if (!t) return null; const total = m.volume(); let best = null;
+  const R = t.width * 2.5 + 5, sec = section(crop(m, t.q, R), t.q, t.n, R); if (!sec) return null;
+  for (const k of [1, -1]) {
+    const c = { q: t.q, n: t.n.map(x => x * k), width: t.width }; c.u = frame(c.q, c.n).u; const f = frame(c.q, c.n, c.u); let x = 0, y = 0;
+    for (const p of sec.comp.toPolygons()) for (const a of p) { const w = sub(sec.f.world(a), c.q); x = Math.max(x, Math.abs(dot(w, f.u))); y = Math.max(y, Math.abs(dot(w, f.v))); }
+    c.w = 2 * x + 4; c.h = 2 * y + 4;
+    const s = split(m, c); if (s.partial || s.taken.length !== 1) continue; const { length, volume } = measure(s);
+    if (volume > total * maxShare || volume < 5) continue; if (!best || volume < best.volume) best = { ...c, length, volume };
+  }
+  return best;
+});
+
+// Applies a window, or returns m unchanged with the reason in `state`. dia = 0: no connector. `flat` is the piece laid on its cut face, ready to print.
+export const detach = (m, t, dia = 0, cuts = [[], [], []]) => tidy(() => {
+  const s = split(m, t); if (s.partial || !s.taken.length) return { state: s.partial ? 'partial' : 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
+  let rest = s.others.length ? MF.union([s.lo, ...s.others]) : s.lo; const { f } = s, dowels = {}; let weak = 0;
+  const pieces = s.taken.map(piece => {
+    if (dia) {
+      const at = piece.transform(f.into).slice(0.02).decompose(), whole = crop(m, t.q, Math.hypot(t.w, t.h) / 2 + 20).transform(f.into);
+      const avoid = (p, d) => { const w = f.world(p), r = depthOf(d) + 1; return cuts.some((l, a) => l.some(c => Math.abs(c - w[a]) < r)); };
+      const pegs = pegsFor(whole, 0, dia, avoid, at, at.length === 1); weak += pegs.missing || 0;
+      for (const g of pegs) { const h = pegHole(g, 0).transform(f.back); rest = rest.subtract(h); piece = piece.subtract(h); dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1; }
+    }
+    return { piece, flat: piece.transform(f.into) };
+  });
+  return { state: 'ok', length: measure(s).length, rest, pieces, dowels, weak };
+});
+
+/* Search: walk the surface away from the middle of the body. Every far end that stands
+   out from its surroundings is an extremity; its base is where it starts to flare. */
+export const findTips = whole => tidy(() => {
+  // A lightened copy is enough to search; the windows are then applied to the real artwork.
+  const size = Math.max(...sizeOf(whole)), m = whole.numTri() > 6e4 ? whole.simplify(size / 1500) : whole, cell = size / 90, g = m.refineToLength(cell * 1.3).getMesh(), V = g.vertProperties, np = g.numProp, T = g.triVerts, b = m.boundingBox();
+  const ids = new Map(), node = new Int32Array(V.length / np), sum = [];
+  for (let i = 0; i < node.length; i++) {
+    const p = [0, 1, 2].map(a => V[i * np + a]), k = p.reduce((s, x, a) => s * 512 + Math.floor((x - b.min[a]) / cell), 0);
+    let n = ids.get(k); if (n === undefined) { n = sum.length; ids.set(k, n); sum.push([0, 0, 0, 0]); }
+    node[i] = n; const s = sum[n]; s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3]++;
+  }
+  const P = sum.map(s => [s[0] / s[3], s[1] / s[3], s[2] / s[3]]), N = P.length, nb = P.map(() => new Set());
+  for (let i = 0; i < T.length; i += 3) for (let j = 0; j < 3; j++) { const x = node[T[i + j]], y = node[T[i + (j + 1) % 3]]; if (x !== y) { nb[x].add(y); nb[y].add(x); } }
+  const walk = src => { // Dijkstra with a binary heap
+    const D = new Float64Array(N).fill(Infinity), H = [[0, src]]; D[src] = 0;
+    while (H.length) {
+      const [d, x] = H[0], l = H.pop(); if (H.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= H.length) break; if (c + 1 < H.length && H[c + 1][0] < H[c][0]) c++; if (H[c][0] >= l[0]) break; H[i] = H[c]; i = c; } H[i] = l; }
+      if (d > D[x]) continue;
+      for (const y of nb[x]) { const e = d + len(sub(P[x], P[y])); if (e < D[y]) { D[y] = e; let i = H.length; H.push([e, y]); while (i) { const p = (i - 1) >> 1; if (H[p][0] <= e) break; H[i] = H[p]; i = p; } H[i] = [e, y]; } }
+    }
+    return D;
+  };
+  const top = D => { let k = 0; for (let i = 1; i < N; i++) if (isFinite(D[i]) && !(D[i] <= D[k])) k = i; return k; };
+  // Middle of the body: the point whose farthest end is nearest.
+  const far = new Float64Array(N); let s0 = 0; for (let r = 0; r < 5; r++) { const D = walk(s0); if (r) for (let i = 0; i < N; i++) if (isFinite(D[i])) far[i] = Math.max(far[i], D[i]); s0 = r ? top(far) : top(D); }
+  let mid = 0; for (let i = 1; i < N; i++) if (far[i] && (!far[mid] || far[i] < far[mid])) mid = i;
+  const D = walk(mid), order = [...D.keys()].filter(i => isFinite(D[i])).sort((x, y) => D[y] - D[x]);
+  // Peaks and the level where each one joins a higher neighbour.
+  const up = new Int32Array(N).fill(-1), root = i => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; }, peaks = [];
+  for (const i of order) {
+    up[i] = i; const rs = [...new Set([...nb[i]].filter(j => up[j] >= 0 && j !== i).map(root))].sort((x, y) => D[y] - D[x]);
+    if (!rs.length) continue; up[i] = rs[0]; for (const r of rs.slice(1)) { peaks.push({ p: r, saddle: D[i] }); up[r] = rs[0]; }
+  }
+  if (order.length) peaks.push({ p: order[0], saddle: 0 });
+  const found = [], total = m.volume();
+  for (const { p, saddle } of peaks) {
+    const L = D[p] - saddle; if (L < Math.max(6, size * 0.025)) continue;
+    // Rings around the limb, from the tip to its base.
+    const step = cell * 1.1, rings = [];
+    for (let l = D[p] - step * 1.5; l > saddle && rings.length < 80; l -= step) {
+      const seen = new Set([p]), st = [p], ring = []; while (st.length) { const x = st.pop(); let edge = false; for (const y of nb[x]) { if (D[y] <= l) edge = true; else if (!seen.has(y)) { seen.add(y); st.push(y); } } if (edge) ring.push(P[x]); }
+      if (ring.length < 2) continue;
+      const c = ring.reduce((a, q) => add(a, q, 1 / ring.length), [0, 0, 0]); rings.push({ c, r: ring.reduce((a, q) => a + len(sub(q, c)), 0) / ring.length, l: D[p] - l });
+      if (seen.size > N * 0.4) break;
+    }
+    // From the base towards the tip: the first place that is limb-like, not flaring.
+    for (let i = rings.length - 2; i >= 1; i--) {
+      const a = rings[i], t = rings[Math.max(0, i - 2)], o = rings[i + 1];
+      if (a.r > size * 0.08 || a.l < a.r * 1.3 || (a.r - t.r) / (a.l - t.l) > 0.6 || (o.r - a.r) / (o.l - a.l) > 0.7) continue;
+      const at = k => windowAt(m, rings[k].c, Math.max(2 * a.r, cell), unit(sub(t.c, a.c)), 0.12);
+      let tip = at(i); if (!tip) continue;
+      for (let k = i + 1; k < Math.min(rings.length, i + 6); k++) { const c = at(k); if (!c || c.width > tip.width * 1.2 || c.length < tip.length) break; tip = c; } // slide down to the base
+      if (tip.width < 3 || tip.width > size * 0.15 || tip.length < tip.width * 0.75 || tip.length < 6) continue;
+      if (tip.n[2] < -0.5 && P[p][2] < b.min[2] + size * 0.03) break; // a foot the artwork stands on
+      if (!found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 2)) found.push(tip); break;
+    }
+    if (found.length >= 16) break;
+  }
+  return found.filter(f => f.volume < total * 0.12).sort((x, y) => x.volume - y.volume);
+});
