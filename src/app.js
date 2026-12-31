@@ -1,11 +1,9 @@
 // Page logic: 3D view, cuts, settings, AI advice and export.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { initCore, sizeOf, toSolid } from './core/mesh.js';
+import { MF, initCore, sizeOf } from './core/mesh.js';
 import { cutAll, dowelMesh, planCuts, usable } from './core/cut.js';
 import { analyse } from './core/analyse.js';
 import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, nearestLayer, parseAI, recommend, sanitize } from './core/settings.js';
@@ -14,7 +12,7 @@ import { bambuConfig, build3mf } from './core/project.js';
 import { sampleSolid } from './core/sample.js';
 import { getLang, setLang, t } from './i18n.js';
 import { modelPrompt, settingsPrompt } from './prompts.js';
-/* global PROFILES, WASM64 */
+/* global PROFILES, WASM64, READER */
 
 const $ = id => document.getElementById(id), AX = [0, 1, 2];
 const num = (x, d = 1) => x.toLocaleString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d }), cm = x => num(x / 10);
@@ -174,25 +172,40 @@ $('applyai').onclick = () => {
 /* ----- Loading ----- */
 const ground = m => { const b = m.boundingBox(); return m.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]]); };
 function setSolid(m) { S.solid = ground(m); S.res = null; S.cuts = planCuts(S.solid, P()); if (!S.style) S.style = 'fine'; $('pieces').innerHTML = ''; say('cutmsg'); say('aimsg'); show(); refresh(); recentre(); }
+// Reading runs in a worker: the window stays alive, and a crash there is only an error message.
+let wasm = null;
+const inWorker = msg => new Promise((ok, no) => {
+  const url = URL.createObjectURL(new Blob([READER], { type: 'text/javascript' })), w = new Worker(url);
+  const end = f => { w.terminate(); URL.revokeObjectURL(url); f(); };
+  w.onmessage = ({ data: d }) => {
+    if (d.done) end(() => ok(d.done)); else if (d.error) end(() => no(new Error(d.error)));
+    else $('busy').textContent = d.progress < 1 ? `${t('wRead')} ${Math.floor(d.progress * 100)} %` : t('wClean');
+  };
+  w.onerror = e => { e.preventDefault(); end(() => no(new Error('heavy'))); };
+  w.postMessage({ wasm, ...msg }, msg.soup ? [msg.soup.buffer] : []);
+});
 async function readFile(f) {
-  const ext = f.name.split('.').pop().toLowerCase(), buf = await f.arrayBuffer(); let o;
-  if (ext === 'stl') o = new THREE.Mesh(new STLLoader().parse(buf));
-  else if (ext === 'obj') o = new OBJLoader().parse(new TextDecoder().decode(buf));
-  else if (ext === '3mf') o = new ThreeMFLoader().parse(buf);
-  else if (ext === 'glb') o = (await new Promise((r, j) => new GLTFLoader().parse(buf, '', r, j))).scene;
-  else throw new Error('format');
-  o.updateMatrixWorld(true); const out = [], v = new THREE.Vector3();
-  o.traverse(c => { if (!c.isMesh) return; const p = c.geometry.attributes.position, ix = c.geometry.index, n = ix ? ix.count : p.count, neg = c.matrixWorld.determinant() < 0;
-    for (let i = 0; i < n; i++) { const j = neg ? i - i % 3 + [1, 0, 2][i % 3] : i; v.fromBufferAttribute(p, ix ? ix.getX(j) : j).applyMatrix4(c.matrixWorld); out.push(v.x, v.y, v.z); } });
-  const r = toSolid(out); if (ext === 'obj' || ext === 'glb') r.m = r.m.rotate([90, 0, 0]); // these formats have height along Y
-  return r;
+  const ext = f.name.split('.').pop().toLowerCase(); let msg = { file: f, ext };
+  if (ext === '3mf' || ext === 'glb') { // these formats cannot be read piece by piece
+    if (f.size > 250e6) throw new Error('heavy');
+    const buf = await f.arrayBuffer(), o = ext === '3mf' ? new ThreeMFLoader().parse(buf) : (await new Promise((r, j) => new GLTFLoader().parse(buf, '', r, j))).scene;
+    o.updateMatrixWorld(true); let size = 0, k = 0; const v = new THREE.Vector3(), count = g => (g.index || g.attributes.position).count;
+    o.traverse(c => { if (c.isMesh) size += count(c.geometry) * 3; }); const soup = new Float32Array(size);
+    o.traverse(c => { if (!c.isMesh) return; const p = c.geometry.attributes.position, ix = c.geometry.index, n = count(c.geometry), neg = c.matrixWorld.determinant() < 0;
+      for (let i = 0; i < n; i++) { const j = neg ? i - i % 3 + [1, 0, 2][i % 3] : i; v.fromBufferAttribute(p, ix ? ix.getX(j) : j).applyMatrix4(c.matrixWorld); soup[k++] = v.x; soup[k++] = v.y; soup[k++] = v.z; } });
+    msg = { soup };
+  } else if (ext !== 'stl' && ext !== 'obj') throw new Error('format');
+  const r = await inWorker(msg); let m = new MF(new MF._Mesh({ numProp: 3, vertProperties: r.V, triVerts: r.T }));
+  if (ext === 'obj' || ext === 'glb') m = m.rotate([90, 0, 0]); // these formats have height along Y
+  return { ...r, m };
 }
 async function load(f) {
   if (!f) return; const r = await work('wRead', () => readFile(f));
-  if (r.error) return say('loadmsg', () => t({ format: 'eFormat', open: 'eOpen', empty: 'eEmpty' }[r.error.message] || 'eRead'), true);
+  if (r.error) return say('loadmsg', () => t({ format: 'eFormat', open: 'eOpen', empty: 'eEmpty', heavy: 'eHeavy' }[r.error.message] || 'eRead'), true);
   S.name = f.name.replace(/\.[^.]+$/, ''); let m = r.m;
   const metres = Math.max(...sizeOf(m)) < 5, lost = r.lost > 0.001; if (metres) m = m.scale(1000);
-  say('loadmsg', () => t(metres ? 'metres' : 'loaded') + (lost ? t('lost', Math.max(1, Math.round(r.lost * 100))) : r.repaired ? t('repaired') : ''), lost); setSolid(m);
+  const light = r.dev > 0, dev = r.dev * (metres ? 1000 : 1);
+  say('loadmsg', () => t(metres ? 'metres' : 'loaded') + (lost ? t('lost', Math.max(1, Math.round(r.lost * 100))) : r.repaired ? t('repaired') : '') + (light ? ' ' + t('light', num(r.from / 1e6), num(m.numTri() / 1e6), num(Math.max(dev, 0.01), 2)) : ''), lost); setSolid(m);
 }
 $('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
 for (const n of ['dragover', 'dragleave', 'drop']) addEventListener(n, e => { e.preventDefault(); $('drop').classList.toggle('on', n === 'dragover'); if (n === 'drop') load(e.dataTransfer.files[0]); });
@@ -247,5 +260,5 @@ document.querySelectorAll('[data-lang]').forEach(b => { b.onclick = () => applyL
   const pr = store('printer'), d = store('dowel'), f = store('filament');
   if (MACH[pr]) $('printer').value = pr; if (['0', '6', '8', '10'].includes(d)) $('dowel').value = d; if (FILAMENTS.includes(f)) S.filament = f;
   say('loadmsg', () => t('example')); applyLang(store('lang') || (navigator.language.startsWith('fr') ? 'fr' : 'en'));
-  await initCore(Uint8Array.from(atob(WASM64), c => c.charCodeAt(0))); setSolid(sampleSolid()); $('busy').hidden = true;
+  wasm = Uint8Array.from(atob(WASM64), c => c.charCodeAt(0)); await initCore(wasm); setSolid(sampleSolid()); $('busy').hidden = true;
 })().catch(e => { console.error(e); $('busy').textContent = t('eStart'); });
