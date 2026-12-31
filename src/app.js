@@ -330,10 +330,16 @@ $('export').onclick = async () => {
 $('openfile').onclick = async () => { if (!await window.desktop.openSaved()) say('outmsg', () => t('openBad'), true); };
 
 /* ----- Updates (installed desktop app only) ----- */
-if (window.desktop && window.desktop.onUpdate) {
-  window.desktop.onUpdate(v => { say('updatemsg', () => t('update', v)); $('update').hidden = false; });
+if (window.desktop && window.desktop.info) window.desktop.info().then(({ version, updates }) => {
+  $('about').hidden = false; $('version').textContent = `Print Atelier ${version}`; if (!updates) return;
+  $('checkupdate').hidden = false;
+  window.desktop.onUpdate(u => { $('update').hidden = false; $('restart').hidden = u.state !== 'ready'; say('updatemsg', () => u.state === 'ready' ? t('update', u.version) : t('updLoading', u.percent)); });
   $('restart').onclick = () => window.desktop.installUpdate();
-}
+  $('checkupdate').onclick = async () => {
+    $('checkupdate').disabled = true; say('checkmsg', () => t('updChecking')); const r = await window.desktop.checkUpdate();
+    say('checkmsg', () => t({ none: 'updNone', ready: 'updReady', busy: 'updChecking' }[r] || 'updError')); $('checkupdate').disabled = false;
+  };
+});
 
 /* ----- Language and start-up ----- */
 function applyLang(l) {

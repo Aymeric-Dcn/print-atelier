@@ -11,7 +11,7 @@
   <div id="busy" role="status" data-t="loading"></div>
 </div>
 <div class="side">
-  <div id="update" hidden><div id="updatemsg" class="msg" role="status"></div><button id="restart" data-t="restart" style="margin-top:8px"></button></div>
+  <div id="update" hidden><div id="updatemsg" class="msg" role="status"></div><button id="restart" data-t="restart" style="margin-top:8px" hidden></button></div>
   <section>
     <h2 data-t="hWork"></h2>
     <label class="drop" id="drop"><b data-t="drop"></b><span data-t="formats"></span><input class="vh" type="file" id="file" accept=".stl,.obj,.3mf,.glb"></label>
@@ -59,6 +59,7 @@
     <button id="openfile" data-t="openIn" style="margin-top:10px" hidden></button>
     <ol class="soft steps"><li data-t="o1"></li><li data-t="o2"></li><li data-t="o3"></li></ol>
   </section>
+  <footer id="about" class="soft" hidden><span id="version"></span> <button id="checkupdate" data-t="checkUpd" hidden></button><div id="checkmsg" class="msg" role="status" hidden></div></footer>
 </div>
 </main>
 <script>/*DATA*/</script>
