@@ -6,8 +6,24 @@ export async function initCore(wasmBytes) {
   const m = await ManifoldModule({
     instantiateWasm: (imp, cb) => { WebAssembly.instantiate(wasmBytes, imp).then(r => cb(r.instance, r.module)); return {}; }
   });
-  m.setup(); MF = m.Manifold; CS = m.CrossSection; MF._Mesh = m.Mesh;
+  m.setup(); MF = m.Manifold; CS = m.CrossSection;
+  const chain = p => p && p !== Object.prototype ? [p, ...chain(Object.getPrototypeOf(p))] : [];
+  for (const o of new Set([MF, CS, ...chain(MF.prototype), ...chain(CS.prototype)])) for (const k of Object.getOwnPropertyNames(o)) {
+    const d = Object.getOwnPropertyDescriptor(o, k); if (typeof d.value !== 'function' || !d.writable || ['constructor', 'delete', 'deleteLater', 'isDeleted', 'clone'].includes(k)) continue;
+    o[k] = function (...a) { const r = d.value.apply(this, a); if (scopes.length) each(r, x => scopes.at(-1).add(x)); return r; };
+  }
+  MF._Mesh = m.Mesh;
 }
+
+// WebAssembly memory is not garbage-collected. tidy() frees every solid made inside fn, except the ones it returns.
+const scopes = [];
+const each = (r, f) => { if (!r || typeof r !== 'object' || ArrayBuffer.isView(r)) return; if (r instanceof MF || r instanceof CS) f(r); else if (Array.isArray(r) || Object.getPrototypeOf(r) === Object.prototype) for (const x of Object.values(r)) each(x, f); };
+export function tidy(fn) {
+  const made = new Set(); scopes.push(made); let r;
+  try { r = fn(); } finally { scopes.pop(); const keep = new Set(); each(r, x => keep.add(x)); for (const x of made) if (keep.has(x)) { if (scopes.length) scopes.at(-1).add(x); } else if (!x.isDeleted()) x.delete(); }
+  return r;
+}
+export const free = (...l) => l.forEach(r => each(r, x => { if (!x.isDeleted()) x.delete(); }));
 
 function weld(pos) { // pos: raw triangles, 9 numbers each
   let mn = [1e99, 1e99, 1e99], mx = [-1e99, -1e99, -1e99];
