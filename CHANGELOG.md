@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- Fix the search for extremities on detailed artworks, where it could run out of time or memory and find nothing
+- Find spikes on a head instead of proposing the whole head
+
 ## 1.3.0
 
 - Extremities are cut at the base of the limb, and short spikes are found too; buttons to slide a cut along the limb
