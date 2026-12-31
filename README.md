@@ -8,6 +8,7 @@ Print Atelier takes a large 3D artwork, cuts it into pieces that fit a Bambu Lab
 
 - **Reads** STL, OBJ, 3MF and GLB files, closes small holes and merges overlapping bodies. STL and OBJ files can weigh 1 GB or more: very dense meshes are lightened to 1.5 million triangles, and the app shows the largest difference.
 - **Cuts** anything larger than the printer. Cuts are placed where the outline is shortest, and you can drag them on the artwork.
+- **Detaches extremities** such as horns, ears or fingers, found automatically or chosen with a click. Each one has a cutting window you can move, turn and resize: only what crosses the window is cut.
 - **Adds dowels**: matching holes on both sides of each cut, and the dowels to print with the pieces.
 - **Chooses settings** from three presets (draft, fine finish, strong) and from the shape: overhangs turn supports on, a small base adds a brim.
 - **Reads AI advice**: copy a ready-made request into Claude or ChatGPT, paste the answer back. Values outside safe limits are corrected or ignored, and temperatures are never taken from the answer.
@@ -44,6 +45,7 @@ npm run dist:win     # installers, on Windows
 | `src/core/mesh.js` | Mesh reading and repair |
 | `src/core/stream.js`, `src/reader.worker.js` | Large files, read and lightened in the background |
 | `src/core/cut.js` | Cut placement, dowels, splitting |
+| `src/core/tips.js` | Extremities and cutting windows |
 | `src/core/settings.js` | Presets, limits, AI answer parsing |
 | `src/core/project.js` | Bambu Studio `.3mf` writer |
 | `src/app.js`, `src/i18n.js` | Interface and its two languages |

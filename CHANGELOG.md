@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- Detach extremities (horns, ears, fingers): found automatically, or chosen with a click on the artwork
+- Cutting window that can be moved, turned and resized; only what crosses it is cut
+- Connectors down to 3 mm, with a flat side when there is only one so the part cannot turn, and holes for a bit of filament on thinner parts
+- Extremities are laid on their cut face, ready to print
+- Free memory after each operation
+
 ## 1.0.1
 
 - Open STL and OBJ files of 1 GB and more: they are read piece by piece, with progress, and lightened to 1.5 million triangles
