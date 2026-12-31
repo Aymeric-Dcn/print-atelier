@@ -37,6 +37,8 @@ const body = new THREE.Group(), planes = new THREE.Group(); sc.add(body, planes)
 let pend = 0; const draw = () => { if (!pend) pend = requestAnimationFrame(() => { pend = 0; rd.render(sc, cam); }); };
 const fit = () => { const w = stage.clientWidth, h = stage.clientHeight; rd.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); draw(); };
 const stageRO = new ResizeObserver(fit); stageRO.observe(stage);
+// After a graphics reset the browser hands back an empty context: rebuild the scene.
+rd.domElement.addEventListener('webglcontextrestored', () => setTimeout(() => { if (S.solid) show(); }, 0));
 const geo = m => { const g = m.getMesh(), b = new THREE.BufferGeometry(); let p = g.vertProperties;
   if (g.numProp > 3) { const q = new Float32Array(p.length / g.numProp * 3); for (let i = 0; i < q.length / 3; i++) for (let j = 0; j < 3; j++) q[i * 3 + j] = p[i * g.numProp + j]; p = q; }
   b.setAttribute('position', new THREE.BufferAttribute(p, 3)); b.setIndex(new THREE.BufferAttribute(g.triVerts, 1)); return b; };
