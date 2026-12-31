@@ -103,6 +103,14 @@ test('horns and ears are found, detached and given matching connectors', () => {
 test('windows sit at the base of the limb, not halfway', () => {
   for (const w of findTips(beast()).filter(w => w.q[2] > 320)) assert.ok(w.length > 60, `horn cut too short: ${w.length}`); // horns stand about 66 mm out of the head
 });
+test('a crown of spikes is found on a dense, rough surface, in reasonable time', () => {
+  const V = (a, b) => a.map((x, i) => x - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k / 4; };
+  const cone = (p, a, b, r, e) => { const d = V(b, a), t = Math.max(0, Math.min(1, dot(V(p, a), d) / dot(d, d))); return Math.hypot(...V(p, a.map((x, i) => x + d[i] * t))) - (r + (e - r) * t); };
+  const spikes = [-60, -30, 0, 30, 60].map(g => { const a = g * Math.PI / 180, at = l => [Math.sin(a) * l, 0, 300 + Math.cos(a) * l]; return [at(38), at(92)]; });
+  const m = MF.levelSet(p => { let d = smin(cone(p, [0, 0, 40], [0, 0, 240], 55, 30), Math.hypot(p[0], p[1], p[2] - 300) - 45, 12); for (const [a, b] of spikes) d = smin(d, cone(p, a, b, 7, 1), 4); return -(d + 0.6 * Math.sin(p[2] * 0.4) * Math.sin(p[0] * 0.5)); }, { min: [-110, -70, -30], max: [110, 70, 410] }, 2.2);
+  assert.ok(m.numTri() > 1e5); const t = Date.now(), tips = findTips(m).filter(w => w.q[2] > 300); assert.equal(tips.length, 5); assert.ok(tips.every(w => w.length > 30)); assert.ok(Date.now() - t < 45e3);
+  let rest = m; for (const w of tips) { const d = detach(rest, w, 8); assert.equal(d.state, 'ok'); rest = d.rest; }
+});
 test('a window only cuts what is inside it', () => {
   const m = beast(), w = (x, size, z = 350) => ({ q: [x, 0, z], n: [0, 0, 1], u: [1, 0, 0], w: size, h: 60 });
   assert.equal(inspect(m, w(0, 180)).pieces.length, 2); assert.equal(inspect(m, w(50, 50)).pieces.length, 1); assert.equal(inspect(m, w(52, 8)).state, 'partial'); assert.equal(inspect(m, w(0, 20, 398)).state, 'empty');
