@@ -6,7 +6,7 @@ Print Atelier takes a large 3D artwork, cuts it into pieces that fit a Bambu Lab
 
 ## What it does
 
-- **Reads** STL, OBJ, 3MF and GLB files, closes small holes and merges overlapping bodies.
+- **Reads** STL, OBJ, 3MF and GLB files, closes small holes and merges overlapping bodies. STL and OBJ files can weigh 1 GB or more: very dense meshes are lightened to 1.5 million triangles, and the app shows the largest difference.
 - **Cuts** anything larger than the printer. Cuts are placed where the outline is shortest, and you can drag them on the artwork.
 - **Adds dowels**: matching holes on both sides of each cut, and the dowels to print with the pieces.
 - **Chooses settings** from three presets (draft, fine finish, strong) and from the shape: overhangs turn supports on, a small base adds a brim.
@@ -42,6 +42,7 @@ npm run dist:win     # installers, on Windows
 | Path | Role |
 | --- | --- |
 | `src/core/mesh.js` | Mesh reading and repair |
+| `src/core/stream.js`, `src/reader.worker.js` | Large files, read and lightened in the background |
 | `src/core/cut.js` | Cut placement, dowels, splitting |
 | `src/core/settings.js` | Presets, limits, AI answer parsing |
 | `src/core/project.js` | Bambu Studio `.3mf` writer |
@@ -58,6 +59,6 @@ To release, update `version` in `package.json` and `CHANGELOG.md`, then push a t
 
 ## Licence
 
-[AGPL-3.0](LICENSE). `data/profiles.json` is derived from the system presets of [Bambu Studio](https://github.com/bambulab/BambuStudio), also under AGPL-3.0. Geometry uses [Manifold](https://github.com/elalish/manifold), the 3D view uses [three.js](https://threejs.org).
+[AGPL-3.0](LICENSE). `data/profiles.json` is derived from the system presets of [Bambu Studio](https://github.com/bambulab/BambuStudio), also under AGPL-3.0. Geometry uses [Manifold](https://github.com/elalish/manifold), mesh reduction uses [meshoptimizer](https://github.com/zeux/meshoptimizer), the 3D view uses [three.js](https://threejs.org).
 
 Not affiliated with Bambu Lab.
