@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Look for updates while the app is open: every half hour, when its window comes back to the front, and with a button
+- Show the download progress and the installed version
+
 ## 1.1.0
 
 - Detach extremities (horns, ears, fingers): found automatically, or chosen with a click on the artwork
