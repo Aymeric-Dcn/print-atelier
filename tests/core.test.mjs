@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { MF, initCore, sizeOf, toSolid } from '../src/core/mesh.js';
+import { LIMIT, readMesh } from '../src/core/stream.js';
 import { cutAll, dowelMesh, planCuts, usable } from '../src/core/cut.js';
 import { analyse } from '../src/core/analyse.js';
 import { parseAI, recommend } from '../src/core/settings.js';
@@ -33,6 +34,23 @@ test('a block is cut along three axes', () => { const m = MF.cube([600, 400, 300
 test('hollow works stay hollow', () => {
   const shell = MF.sphere(200, 64).subtract(MF.sphere(150, 64)); near(total(cutAll(shell, planCuts(shell, A1), 0)), shell.volume());
   const cavity = MF.cube([50, 50, 400]).subtract(MF.sphere(15, 32).translate([25, 25, 80])); near(total(cutAll(cavity, planCuts(cavity, A1), 0)), cavity.volume(), 0.001);
+});
+test('inside-out flakes in a mesh do not stop the cut', () => {
+  const flip = s => { const o = []; for (let i = 0; i < s.length; i += 9) o.push(...s.slice(i + 3, i + 6), ...s.slice(i, i + 3), ...s.slice(i + 6, i + 9)); return o; };
+  const block = MF.cube([50, 50, 400]), flake = k => flip(soup(MF.cube([k, k, k]).translate([49, 20, 300]))); // half outside the surface
+  for (const k of [0.2, 2]) { const { m } = toSolid([...soup(block), ...flake(k)]), r = cutAll(m, planCuts(m, A1), 8); assert.equal(r.pieces.length, 2); near(total(r), block.volume()); }
+});
+test('dense files are read piece by piece and lightened', async () => {
+  const stl = m => { const p = soup(m), d = new DataView(new ArrayBuffer(84 + p.length / 9 * 50)); d.setUint32(80, p.length / 9, true); p.forEach((v, i) => d.setFloat32(84 + Math.floor(i / 9) * 50 + 12 + (i % 9) * 4, v, true)); return new Blob([d]); };
+  const small = MF.sphere(100, 64), a = await readMesh(stl(small), 'stl'); assert.equal(a.dev, 0); assert.equal(a.soup.length / 9, small.numTri()); near(toSolid(a.soup).m.volume(), small.volume(), 1e-4);
+  const big = MF.sphere(100, 2400), seen = [], b = await readMesh(stl(big), 'stl', p => seen.push(p)); assert.equal(b.from, big.numTri()); assert.ok(b.from > 2e6 && b.soup.length / 9 <= LIMIT);
+  assert.ok(b.dev < 0.1 && seen.at(-1) === 1); const s = toSolid(b.soup); assert.equal(s.lost, 0); near(s.m.volume(), big.volume(), 0.001);
+});
+test('text STL and OBJ files are read', async () => {
+  const cube = soup(MF.cube([10, 20, 30])); let txt = 'solid x\n'; for (let i = 0; i < cube.length; i += 9) txt += `facet normal 0 0 0\nouter loop\n${[0, 3, 6].map(j => `vertex ${cube.slice(i + j, i + j + 3).join(' ')}`).join('\n')}\nendloop\nendfacet\n`;
+  near(toSolid((await readMesh(new Blob([txt + 'endsolid x\n']), 'stl')).soup).m.volume(), 6000, 1e-4);
+  const obj = 'v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\nf 4/1/1 3/1/1 2/1/1 1/1/1\nf 5 6 7 8\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf -5 -8 -4 -1\n';
+  near(toSolid((await readMesh(new Blob([obj]), 'obj')).soup).m.volume(), 1, 1e-4);
 });
 test('damaged meshes are repaired', () => {
   const m = sampleSolid(), s = soup(m); assert.equal(toSolid(s).repaired, false);
