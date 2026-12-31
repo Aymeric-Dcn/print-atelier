@@ -17,12 +17,12 @@ function createWindow() {
 }
 
 ipcMain.handle('save', async (_e, name, data) => {
-  const safe = path.basename(String(name));
-  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safe), filters: [{ name: 'Bambu Studio', extensions: ['3mf'] }] });
+  const safe = path.basename(String(name)), ext = safe.toLowerCase().endsWith('.txt') ? 'txt' : '3mf';
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safe), filters: [{ name: ext === '3mf' ? 'Bambu Studio' : 'Text', extensions: [ext] }] });
   if (r.canceled || !r.filePath) return false;
-  const file = r.filePath.toLowerCase().endsWith('.3mf') ? r.filePath : r.filePath + '.3mf';
+  const file = r.filePath.toLowerCase().endsWith('.' + ext) ? r.filePath : `${r.filePath}.${ext}`;
   await writeFile(file, Buffer.from(data));
-  saved = file;
+  if (ext === '3mf') saved = file;
   return true;
 });
 // Opens only the file the user has just saved, with the app associated with .3mf.
