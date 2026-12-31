@@ -206,7 +206,7 @@ async function slideWin(dir) {
 $('winbase').onclick = async () => { const w = S.wins[S.sel], b = await work('wFind', () => tidy(() => { const s = windowAt(S.solid, w.q, Math.max(w.w, w.h), w.n); return s && toBase(S.solid, s, Math.max(...sizeOf(S.solid))); })); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); };
 $('windel').onclick = () => removeWin(S.sel);
 $('findtips').onclick = async () => {
-  setPick(false); const f = await work('wFind', () => findTips(S.solid)); if (f.error) return say('winmsg', () => t('noTips'), true);
+  setPick(false); const f = await work('wFind', () => findTips(S.solid)); if (f.error) return say('winmsg', () => t('eFind'), true);
   const d = (a, b) => Math.hypot(...a.map((x, i) => x - b[i])), add = f.filter(x => !S.wins.some(w => d(w.q, x.q) < (w.w + x.w) / 2));
   S.wins.push(...add); say('winmsg', () => add.length ? t('found', add.length) : t('noTips')); await applyWins();
 };
