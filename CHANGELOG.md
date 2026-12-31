@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+- Extremities are cut at the base of the limb, and short spikes are found too; buttons to slide a cut along the limb
+- Undo and redo (Ctrl+Z, Ctrl+Y), and Escape or Cancel to stop
+- The work is kept: it comes back after closing, an update or a crash
+- Changing the height, orientation or printer no longer erases cuts and extremities, and the scroll wheel no longer changes numbers
+- Settings can be copied or saved as text, with your need, for an AI to check
+- New "Balanced" preset by default, based on the fast 0.20 mm profile
+- Four short steps instead of one long panel
+
 ## 1.2.0
 
 - Look for updates while the app is open: every half hour, when its window comes back to the front, and with a button
