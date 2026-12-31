@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Print Atelier</title>
+<style>/*CSS*/</style></head><body>
+<main class="app">
+<div class="stage" id="stage">
+  <header><h1 data-t="title"></h1><p id="dims" data-t="loading"></p><div class="lang" role="group" aria-label="Language"><button data-lang="en">EN</button><button data-lang="fr">FR</button></div></header>
+  <div class="view"><label id="exbox"><span data-t="spread"></span><input type="range" id="explode" min="0" max="100" value="35"></label><button id="recentre" data-t="recentre"></button></div>
+  <div id="busy" role="status" data-t="loading"></div>
+</div>
+<div class="side">
+  <section>
+    <h2 data-t="hWork"></h2>
+    <label class="drop" id="drop"><b data-t="drop"></b><span data-t="formats"></span><input class="vh" type="file" id="file" accept=".stl,.obj,.3mf,.glb"></label>
+    <div id="loadmsg" class="msg" role="status"></div>
+    <div class="two" style="margin-top:14px">
+      <label class="f"><span data-t="height"></span><input type="number" id="height" min="0.5" max="300" step="0.5"></label>
+      <label class="f"><span data-t="printer"></span><select id="printer"><option>A1</option><option>A1 mini</option></select></label>
+    </div>
+    <div class="row"><button data-rot="0" data-t="tip"></button><button data-rot="1" data-t="lean"></button><button data-rot="2" data-t="turn"></button></div>
+    <details><summary data-t="noFile"></summary>
+      <p class="soft" data-t="noFileHelp"></p>
+      <textarea id="idea" data-l="ideaLabel" data-p="ideaPh"></textarea>
+      <button id="copyidea" style="margin-top:8px" data-t="copy"></button></details>
+  </section>
+  <section>
+    <h2 data-t="hCut"></h2>
+    <p id="cutinfo"></p>
+    <div id="cuts"></div>
+    <div class="row"><button id="autocut" data-t="auto"></button><button id="addcut" data-t="add"></button></div>
+    <div class="row"><label class="f" style="flex:1"><span data-t="dowels"></span><select id="dowel"><option value="8" data-t="d8"></option><option value="6" data-t="d6"></option><option value="10" data-t="d10"></option><option value="0" data-t="d0"></option></select></label></div>
+    <button class="main" id="docut" style="margin-top:14px" data-t="cut"></button>
+    <ul id="pieces"></ul><div id="cutmsg" class="msg" role="status" hidden></div>
+  </section>
+  <section>
+    <h2 data-t="hSet"></h2>
+    <div class="seg" id="styles"></div>
+    <div class="two" id="fields"></div>
+    <details id="aibox" open><summary data-t="askAI"></summary>
+      <p class="soft" data-t="askHelp"></p>
+      <button id="copyai" data-t="copy"></button>
+      <textarea id="aitext" style="margin-top:10px" data-l="aiLabel" data-p="aiLabel"></textarea>
+      <button id="applyai" style="margin-top:8px" data-t="apply"></button>
+      <div id="aimsg" class="msg" role="status" hidden></div></details>
+  </section>
+  <section>
+    <h2 data-t="hOut"></h2>
+    <p id="summary"></p>
+    <button class="main" id="export" data-t="export"></button>
+    <div id="outmsg" class="msg" role="status" hidden></div>
+    <button id="openfile" data-t="openIn" style="margin-top:10px" hidden></button>
+    <ol class="soft steps"><li data-t="o1"></li><li data-t="o2"></li><li data-t="o3"></li></ol>
+  </section>
+</div>
+</main>
+<script>/*DATA*/</script>
+<script>/*APP*/</script>
+</body></html>
