@@ -14,6 +14,7 @@ test('full path from artwork to .3mf', { timeout: 120000 }, async () => {
     const p = await app.firstWindow(); p.on('pageerror', e => errors.push(e.message));
     await p.waitForSelector('#busy', { state: 'hidden', timeout: 60000 });
     await p.click('[data-lang=en]'); assert.equal(await p.textContent('h1'), 'Print Atelier');
+    assert.match(await p.textContent('#version'), /Print Atelier \d+\.\d+\.\d+/); assert.equal(await p.isVisible('#checkupdate'), false); // only installed copies update
     await p.click('#findtips'); await p.waitForSelector('#wins .win'); await p.click('#wins .win button'); assert.ok(await p.isVisible('#wintools'));
     const ready = () => p.waitForSelector('#busy', { state: 'hidden' });
     await p.fill('#w-0-w', '0.5'); await p.press('#w-0-w', 'Tab'); await p.waitForSelector('.win.bad'); // too small a window detaches nothing
