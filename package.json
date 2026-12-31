@@ -61,6 +61,11 @@
       "target": "AppImage",
       "category": "Graphics",
       "artifactName": "Print-Atelier-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Aymeric-Dcn",
+      "repo": "print-atelier"
     }
   },
   "devDependencies": {
@@ -75,5 +80,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Aymeric-Dcn/print-atelier.git"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

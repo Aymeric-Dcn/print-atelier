@@ -226,6 +226,12 @@ $('export').onclick = async () => {
 };
 $('openfile').onclick = async () => { if (!await window.desktop.openSaved()) say('outmsg', () => t('openBad'), true); };
 
+/* ----- Updates (installed desktop app only) ----- */
+if (window.desktop && window.desktop.onUpdate) {
+  window.desktop.onUpdate(v => { say('updatemsg', () => t('update', v)); $('update').hidden = false; });
+  $('restart').onclick = () => window.desktop.installUpdate();
+}
+
 /* ----- Language and start-up ----- */
 function applyLang(l) {
   setLang(l); store('lang', getLang()); document.documentElement.lang = getLang(); document.title = t('title');

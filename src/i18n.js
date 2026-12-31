@@ -25,7 +25,8 @@ export const TEXT = {
     eCut: 'The cut failed. Move the cuts slightly and try again.', eFormat: 'Unknown format. Export the artwork as STL from Blender.', eOpen: 'The surface of this file is too damaged to be cut. Repair it in Blender (3D Print Toolbox), then try again.', eEmpty: 'This file contains no volume.', eRead: 'Unreadable file. Try an STL export.',
     loaded: 'File loaded.', metres: 'File in metres, converted. Check the height.', lost: p => ` Repaired, but ${p}% of the surface could not be recovered: compare with the original.`, repaired: ' Small holes were closed.',
     eBig: 'One piece is still too big. Add a cut in the “The cuts” step.', eFile: 'The file could not be created.', ePlates: n => `This would need ${n} plates, and Bambu Studio accepts 36. Reduce the height.`,
-    ready: (f, n) => `${f} is ready, with ${n} plate${s(n)}.`, saveNo: 'Save cancelled.', saveBad: 'The file could not be saved.', openBad: 'No app opened the file. Install Bambu Studio, or open the file from it.', eStart: 'The 3D tool could not start. Try an up-to-date Chrome or Edge.'
+    ready: (f, n) => `${f} is ready, with ${n} plate${s(n)}.`, saveNo: 'Save cancelled.', saveBad: 'The file could not be saved.', openBad: 'No app opened the file. Install Bambu Studio, or open the file from it.', update: v => `Version ${v} is ready. It will be installed when you close the app.`, restart: 'Restart now',
+    eStart: 'The 3D tool could not start. Try an up-to-date Chrome or Edge.'
   },
   fr: {
     title: 'Atelier d’impression', loading: 'Chargement…', spread: 'Écarter les morceaux', recentre: 'Recentrer',
@@ -51,7 +52,8 @@ export const TEXT = {
     eCut: 'La découpe a échoué. Déplacez un peu les coupes et réessayez.', eFormat: 'Format non reconnu. Exportez l’œuvre en STL depuis Blender.', eOpen: 'La surface de ce fichier est trop abîmée pour être découpée. Réparez-la dans Blender (3D Print Toolbox) puis réessayez.', eEmpty: 'Ce fichier ne contient aucun volume.', eRead: 'Fichier illisible. Essayez un export en STL.',
     loaded: 'Fichier chargé.', metres: 'Fichier en mètres, converti. Vérifiez la hauteur.', lost: p => ` Réparé, mais ${p} % de la surface n’a pas pu être récupéré : comparez avec l’original.`, repaired: ' De petits trous ont été bouchés.',
     eBig: 'Un morceau est encore trop grand. Ajoutez une coupe dans l’étape « La découpe ».', eFile: 'Le fichier n’a pas pu être créé.', ePlates: n => `Il faudrait ${n} plateaux, Bambu Studio en accepte 36. Réduisez la hauteur.`,
-    ready: (f, n) => `${f} est prêt, avec ${n} plateau${n > 1 ? 'x' : ''}.`, saveNo: 'Enregistrement annulé.', saveBad: 'Le fichier n’a pas pu être enregistré.', openBad: 'Aucun logiciel n’a ouvert le fichier. Installez Bambu Studio, ou ouvrez le fichier depuis celui-ci.', eStart: 'L’outil 3D n’a pas pu démarrer. Essayez avec Chrome ou Edge à jour.'
+    ready: (f, n) => `${f} est prêt, avec ${n} plateau${n > 1 ? 'x' : ''}.`, saveNo: 'Enregistrement annulé.', saveBad: 'Le fichier n’a pas pu être enregistré.', openBad: 'Aucun logiciel n’a ouvert le fichier. Installez Bambu Studio, ou ouvrez le fichier depuis celui-ci.', update: v => `La version ${v} est prête. Elle s’installera quand vous fermerez l’app.`, restart: 'Redémarrer maintenant',
+    eStart: 'L’outil 3D n’a pas pu démarrer. Essayez avec Chrome ou Edge à jour.'
   }
 };
 let lang = 'en';
