@@ -2,9 +2,10 @@ import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8 } from 'fflate';
-import { MF, initCore, sizeOf, toSolid } from '../src/core/mesh.js';
+import { MF, initCore, sizeOf, tidy, toSolid } from '../src/core/mesh.js';
 import { LIMIT, readMesh } from '../src/core/stream.js';
 import { cutAll, dowelMesh, planCuts, usable } from '../src/core/cut.js';
+import { detach, findTips, inspect, windowAt } from '../src/core/tips.js';
 import { analyse } from '../src/core/analyse.js';
 import { parseAI, recommend } from '../src/core/settings.js';
 import { pack } from '../src/core/pack.js';
@@ -87,6 +88,28 @@ test('the A2L uses its own bed size and presets', () => {
   assert.equal(parseAI('{"layer_mm":0.28}', layers).out.layer, '0.24');
   const cfg = bambuConfig(PROFILES.A2L, recommend('fine', [], layers), 'PLA Basic', '#FFFFFF');
   assert.equal(cfg.printer_settings_id, 'Bambu Lab A2L 0.4 nozzle'); assert.equal(cfg.print_settings_id, '0.12mm High Quality @BBL A2L');
+});
+function beast() { // a head with two curved horns and two ears
+  const horn = s => { const c = Array.from({ length: 15 }, (_, i) => MF.sphere(9 * (1 - i / 14) + 1.6, 24).translate([s * (38 + 28 * Math.sin(i / 14 * 1.6)), 0, 330 + 5 * i])); return MF.union(c.slice(1).map((x, i) => MF.hull([c[i], x]))); };
+  const ear = s => MF.sphere(1, 32).scale([22, 5, 12]).rotate([0, s * -20, 0]).translate([s * 72, 0, 285]);
+  return MF.union([MF.cylinder(220, 60, 45, 64), MF.sphere(60, 64).translate([0, 0, 275]), horn(1), horn(-1), ear(1), ear(-1)]);
+}
+test('horns and ears are found, detached and given matching connectors', () => {
+  const m = beast(), tips = findTips(m); assert.equal(tips.length, 4); assert.equal(findTips(MF.sphere(80, 64)).length, 0); assert.equal(findTips(MF.cube([100, 100, 100])).length, 0);
+  let rest = m, v = 0, holes = 0; for (const w of tips) { const d = detach(rest, w, 8); assert.ok(d && Object.keys(d.dowels).length); rest = d.rest; for (const p of d.pieces) { v += p.piece.volume(); assert.ok(Math.abs(p.flat.boundingBox().min[2]) < 0.01); } for (const [k, n] of Object.entries(d.dowels)) holes += n * dowelMesh(k).volume(); }
+  assert.equal(rest.decompose().length, 1); near(rest.volume() + v + holes, m.volume(), 0.001);
+  const one = detach(m, tips.at(-1), 8), [k] = Object.keys(one.dowels); assert.ok(k.endsWith('D'), 'a single connector must not turn');
+});
+test('a window only cuts what is inside it', () => {
+  const m = beast(), w = (x, size, z = 350) => ({ q: [x, 0, z], n: [0, 0, 1], u: [1, 0, 0], w: size, h: 60 });
+  assert.equal(inspect(m, w(0, 180)).pieces.length, 2); assert.equal(inspect(m, w(50, 50)).pieces.length, 1); assert.equal(inspect(m, w(52, 8)).state, 'partial'); assert.equal(inspect(m, w(0, 20, 398)).state, 'empty');
+  const d = detach(m, w(50, 50)); assert.equal(d.rest.decompose().length, 1); near(d.rest.volume() + d.pieces[0].piece.volume(), m.volume(), 1e-4);
+  const best = windowAt(m, [60, 0, 365], 14); assert.ok(best.n[0] > 0.2 && best.n[2] > 0.5 && best.width < 16);
+});
+test('tidy frees what is not returned', () => {
+  const m = MF.cube([10, 10, 10]); let lost, inner;
+  const kept = tidy(() => { lost = m.translate([1, 0, 0]); const r = tidy(() => { inner = m.rotate([0, 0, 5]); return { a: [inner] }; }); assert.equal(inner.isDeleted(), false); return m.splitByPlane([0, 0, 1], 5); });
+  assert.ok(lost.isDeleted() && inner.isDeleted() && !m.isDeleted()); assert.equal(kept.length, 2); near(kept[0].volume(), 500);
 });
 test('every text exists in both languages', () => {
   const shape = o => Object.keys(o).sort().map(k => o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? [k, shape(o[k])] : [k, typeof o[k]]);

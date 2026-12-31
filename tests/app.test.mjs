@@ -14,7 +14,11 @@ test('full path from artwork to .3mf', { timeout: 120000 }, async () => {
     const p = await app.firstWindow(); p.on('pageerror', e => errors.push(e.message));
     await p.waitForSelector('#busy', { state: 'hidden', timeout: 60000 });
     await p.click('[data-lang=en]'); assert.equal(await p.textContent('h1'), 'Print Atelier');
-    await p.click('#docut'); await p.waitForSelector('#pieces li');
+    await p.click('#findtips'); await p.waitForSelector('#wins .win'); await p.click('#wins .win button'); assert.ok(await p.isVisible('#wintools'));
+    const ready = () => p.waitForSelector('#busy', { state: 'hidden' });
+    await p.fill('#w-0-w', '0.5'); await p.press('#w-0-w', 'Tab'); await p.waitForSelector('.win.bad'); // too small a window detaches nothing
+    await p.click('#winfit'); await p.waitForSelector('.win.bad', { state: 'detached' }); await ready();
+    await p.click('#docut'); await p.waitForSelector('#pieces li'); assert.match(await p.textContent('#pieces'), /extremity/);
     await p.fill('#aitext', '{"layer_mm":0.16,"walls":4}'); await p.click('#applyai'); assert.match(await p.textContent('#aimsg'), /2 settings applied/);
     await p.click('[data-lang=fr]'); assert.match(await p.textContent('#pieces'), /Morceau 1/); assert.match(await p.textContent('#aimsg'), /2 réglages appliqués/); assert.equal(await p.inputValue('#s-walls'), '4');
     if (process.env.SHOT) { await p.click('[data-lang=en]'); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(2500); await p.screenshot({ path: process.env.SHOT }); }
