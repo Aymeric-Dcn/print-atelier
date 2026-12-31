@@ -1,0 +1,79 @@
+{
+  "name": "print-atelier",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cut large 3D artworks and turn them into ready-to-slice Bambu Studio projects.",
+  "author": "Aymeric Duchene <aymeric.duchene@outlook.fr>",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/core.test.mjs",
+    "test:app": "npm run build && node --test tests/app.test.mjs",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never",
+    "pretest:app": "node node_modules/electron/install.js"
+  },
+  "build": {
+    "appId": "fr.aymericdcn.printatelier",
+    "productName": "Print Atelier",
+    "files": [
+      "electron/**",
+      "dist/index.html",
+      "LICENSE"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "electronLanguages": [
+      "en-US",
+      "fr"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "artifactName": "Print-Atelier-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Print-Atelier-Portable-${version}.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Graphics",
+      "artifactName": "Print-Atelier-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "manifold-3d": "^4.0.0",
+    "playwright": "^1.66.1",
+    "three": "^0.188.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aymeric-Dcn/print-atelier.git"
+  }
+}
