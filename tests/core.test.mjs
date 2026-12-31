@@ -100,6 +100,9 @@ test('horns and ears are found, detached and given matching connectors', () => {
   assert.equal(rest.decompose().length, 1); near(rest.volume() + v + holes, m.volume(), 0.001);
   const one = detach(m, tips.at(-1), 8), [k] = Object.keys(one.dowels); assert.ok(k.endsWith('D'), 'a single connector must not turn');
 });
+test('windows sit at the base of the limb, not halfway', () => {
+  for (const w of findTips(beast()).filter(w => w.q[2] > 320)) assert.ok(w.length > 60, `horn cut too short: ${w.length}`); // horns stand about 66 mm out of the head
+});
 test('a window only cuts what is inside it', () => {
   const m = beast(), w = (x, size, z = 350) => ({ q: [x, 0, z], n: [0, 0, 1], u: [1, 0, 0], w: size, h: 60 });
   assert.equal(inspect(m, w(0, 180)).pieces.length, 2); assert.equal(inspect(m, w(50, 50)).pieces.length, 1); assert.equal(inspect(m, w(52, 8)).state, 'partial'); assert.equal(inspect(m, w(0, 20, 398)).state, 'empty');
@@ -114,5 +117,5 @@ test('tidy frees what is not returned', () => {
 test('every text exists in both languages', () => {
   const shape = o => Object.keys(o).sort().map(k => o[k] && typeof o[k] === 'object' && !Array.isArray(o[k]) ? [k, shape(o[k])] : [k, typeof o[k]]);
   assert.deepEqual(shape(TEXT.en), shape(TEXT.fr));
-  for (const l of ['en', 'fr']) assert.ok(settingsPrompt(l, { printer: 'A1', name: 'x', size: '1', pieces: [], filament: 'PLA Basic', layers: ['0.12', '0.20'] }).includes('"layer_mm"'));
+  for (const l of ['en', 'fr']) assert.ok(settingsPrompt(l, { printer: 'A1', name: 'x', size: '1', pieces: [], filament: 'PLA Basic', layers: ['0.12', '0.20'], need: 'x', config: { wall_loops: '3', nozzle_temperature: ['220'] } }).includes('nozzle_temperature = 220'));
 });
