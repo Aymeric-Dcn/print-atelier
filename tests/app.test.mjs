@@ -1,0 +1,25 @@
+// Drives the real desktop app: cut, AI advice, language switch, save.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _electron } from 'playwright';
+
+test('full path from artwork to .3mf', { timeout: 120000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'atelier-')), file = join(dir, 'Totem.3mf'), errors = [];
+  const env = { ...process.env }; delete env.NODE_OPTIONS;
+  const app = await _electron.launch({ args: ['.', '--no-sandbox', '--enable-unsafe-swiftshader', `--user-data-dir=${dir}`], env });
+  try {
+    const p = await app.firstWindow(); p.on('pageerror', e => errors.push(e.message));
+    await p.waitForSelector('#busy', { state: 'hidden', timeout: 60000 });
+    await p.click('[data-lang=en]'); assert.equal(await p.textContent('h1'), 'Print Atelier');
+    await p.click('#docut'); await p.waitForSelector('#pieces li');
+    await p.fill('#aitext', '{"layer_mm":0.16,"walls":4}'); await p.click('#applyai'); assert.match(await p.textContent('#aimsg'), /2 settings applied/);
+    await p.click('[data-lang=fr]'); assert.match(await p.textContent('#pieces'), /Morceau 1/); assert.match(await p.textContent('#aimsg'), /2 réglages appliqués/); assert.equal(await p.inputValue('#s-walls'), '4');
+    if (process.env.SHOT) { await p.click('[data-lang=en]'); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(2500); await p.screenshot({ path: process.env.SHOT }); }
+    await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
+    await p.click('#export'); await p.waitForSelector('#openfile', { state: 'visible' });
+    assert.ok(existsSync(file) && statSync(file).size > 50000); assert.deepEqual(errors, []);
+  } finally { await app.close(); }
+});
