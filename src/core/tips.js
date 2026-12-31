@@ -33,7 +33,7 @@ function section(local, q, n, R) {
   return null;
 }
 // Smallest cross-section through the limb around q.
-function fit(m, q, n, width) {
+function fit(m, q, n, width, fast) {
   const R = width * 2.5 + 5, local = crop(m, q, R); let best = null;
   const seek = (axis, spread, count) => {
     const f = frame([0, 0, 0], axis).back; let out = null;
@@ -45,7 +45,7 @@ function fit(m, q, n, width) {
     }
     return out;
   };
-  for (const [spread, count] of n ? [[0.7, 30], [0.2, 14]] : [[1.5, 70], [0.4, 24], [0.12, 12]]) {
+  for (const [spread, count] of fast ? [[0.45, 12], [0.12, 6]] : n ? [[0.7, 30], [0.2, 14]] : [[1.5, 70], [0.4, 24], [0.12, 12]]) {
     const o = seek(best ? best.n : n || [0, 0, 1], spread, count); if (!o && !best) return null;
     if (o) best = o; if (best.holds) q = best.c;
   }
@@ -71,25 +71,30 @@ const measure = s => { let length = 0, volume = 0; for (const c of s.taken) { le
 export const inspect = (m, t) => tidy(() => { const s = split(m, t), r = measure(s); return { state: s.partial ? 'partial' : s.taken.length ? 'ok' : 'empty', ...r, pieces: s.partial ? [] : s.taken }; });
 
 // Best window around a point inside a limb, or null when nothing separates cleanly there.
-export const windowAt = (m, q, width, n = null, maxShare = 0.5) => tidy(() => {
-  const t = fit(m, q, n, width); if (!t) return null; const total = m.volume(); let best = null;
+// `near` = { ball: { c, r }, max }: m is only the part of the artwork inside that ball; a piece that reaches its edge is not detached.
+export const windowAt = (m, q, width, n = null, maxShare = 0.5, near = null) => tidy(() => {
+  const t = fit(m, q, n, width, !!near); if (!t) return null; const most = near ? near.max : m.volume() * maxShare; let best = null;
+  const loose = c => { if (!near) return true; const g = c.getMesh(), V = g.vertProperties, { c: o, r } = near.ball; for (let i = 0; i < V.length; i += g.numProp) if (Math.hypot(V[i] - o[0], V[i + 1] - o[1], V[i + 2] - o[2]) > r * 0.985) return false; return true; };
   const R = t.width * 2.5 + 5, sec = section(crop(m, t.q, R), t.q, t.n, R); if (!sec) return null;
-  for (const k of [1, -1]) {
+  for (const k of near ? [1] : [1, -1]) {
     const c = { q: t.q, n: t.n.map(x => x * k), width: t.width }; c.u = frame(c.q, c.n).u; const f = frame(c.q, c.n, c.u); let x = 0, y = 0;
     for (const p of sec.comp.toPolygons()) for (const a of p) { const w = sub(sec.f.world(a), c.q); x = Math.max(x, Math.abs(dot(w, f.u))); y = Math.max(y, Math.abs(dot(w, f.v))); }
     c.w = 2 * x + 4; c.h = 2 * y + 4;
     const s = split(m, c); if (s.partial || s.taken.length !== 1) continue; const { length, volume } = measure(s);
-    if (volume > total * maxShare || volume < 5) continue; if (!best || volume < best.volume) best = { ...c, length, volume };
+    if (volume > most || volume < 5 || !loose(s.taken[0])) continue; if (!best || volume < best.volume) best = { ...c, length, volume };
   }
   return best;
 });
 
 /* Slides a window down its limb to the last clean cut before the limb opens into the body.
    A horn widens steadily; at its base the cross-section suddenly grows much faster. */
-export const toBase = (m, tip, size, maxShare = 0.5) => tidy(() => {
-  const step = Math.max(0.6, Math.min(tip.width / 5, size / 150)), path = [tip]; let q = tip.q, n = tip.n, w = tip.width, miss = 0;
-  for (let i = 0; i < 120; i++) {
-    q = add(q, n, -step); const c = windowAt(m, q, w * 1.1, n, maxShare);
+export const toBase = (m, tip, size, near = null) => tidy(() => {
+  if (!near) { // work on the surroundings of the limb only
+    const r = Math.max(tip.length * 1.6, tip.width * 3) + size * 0.12, ball = { c: tip.q, r }; near = { ball, max: m.volume() * 0.5 }; m = crop(m, ball.c, r);
+  }
+  const step = Math.max(0.6, Math.min(tip.width / 4, size / 150)), path = [tip]; let q = tip.q, n = tip.n, w = tip.width, miss = 0;
+  for (let i = 0; i < 60; i++) {
+    q = add(q, n, -step); const c = windowAt(m, q, w * 1.1, n, 0, near);
     if (!c || dot(c.n, n) < 0.8 || c.length < path.at(-1).length - step) { if (++miss > 2) break; continue; }
     miss = 0; const back = path[Math.max(0, path.length - 4)], run = Math.max(step, c.length - back.length), slope = (c.width - back.width) / run;
     if (c.width > w * 1.35 || slope > 1.1 || c.width > size * 0.2) break;
@@ -118,7 +123,9 @@ export const detach = (m, t, dia = 0, cuts = [[], [], []]) => tidy(() => {
    out from its surroundings is an extremity; its base is where it starts to flare. */
 export const findTips = whole => tidy(() => {
   // A lightened copy is enough to search; the windows are then applied to the real artwork.
-  const size = Math.max(...sizeOf(whole)), m = whole.numTri() > 6e4 ? whole.simplify(size / 1500) : whole, cell = size / 90, g = m.refineToLength(cell * 1.3).getMesh(), V = g.vertProperties, np = g.numProp, T = g.triVerts, b = m.boundingBox();
+  const size = Math.max(...sizeOf(whole)); let m = whole, slack = 0;
+  for (const k of [1500, 900, 600, 450]) if (m.numTri() > 6e4) { slack = size / k; m = whole.simplify(slack); }
+  const stop = Date.now() + 60e3, cell = size / 90, g = m.refineToLength(cell * 1.3).getMesh(), V = g.vertProperties, np = g.numProp, T = g.triVerts, b = m.boundingBox();
   const ids = new Map(), node = new Int32Array(V.length / np), sum = [];
   for (let i = 0; i < node.length; i++) {
     const p = [0, 1, 2].map(a => V[i * np + a]), k = p.reduce((s, x, a) => s * 512 + Math.floor((x - b.min[a]) / cell), 0);
@@ -149,8 +156,9 @@ export const findTips = whole => tidy(() => {
   }
   if (order.length) peaks.push({ p: order[0], saddle: 0 });
   const found = [], total = m.volume();
+  peaks.sort((x, y) => D[y.p] - y.saddle - D[x.p] + x.saddle); // the ones that stand out most come first
   for (const { p, saddle } of peaks) {
-    const L = D[p] - saddle; if (L < Math.max(5, size * 0.015)) continue;
+    const L = D[p] - saddle; if (L < Math.max(5, size * 0.015) || Date.now() > stop) break;
     // Rings around the limb, from the tip to its base.
     const step = cell * 1.1, rings = [];
     for (let l = D[p] - step * 1.5; l > saddle && rings.length < 80; l -= step) {
@@ -159,17 +167,17 @@ export const findTips = whole => tidy(() => {
       const c = ring.reduce((a, q) => add(a, q, 1 / ring.length), [0, 0, 0]); rings.push({ c, r: ring.reduce((a, q) => a + len(sub(q, c)), 0) / ring.length, l: D[p] - l });
       if (seen.size > N * 0.4) break;
     }
-    // Start inside the limb, clearly limb-like places first, then slide down to its base.
-    const flare = i => { const a = rings[i], t = rings[Math.max(0, i - 2)], o = rings[i + 1] || a; return Math.max((a.r - t.r) / (a.l - t.l || 1), (o.r - a.r) / (o.l - a.l || 1)); };
-    const starts = [...rings.keys()].filter(i => rings[i].r < size * 0.08 && rings[i].l > rings[i].r * 0.8);
-    const calm = starts.filter(i => i && flare(i) < 0.6 && rings[i].l > rings[i].r * 1.3).reverse();
-    for (const i of [...calm.slice(0, 4), ...starts.filter(i => !calm.includes(i)).slice(0, 4)]) {
+    const starts = [...rings.keys()].filter(i => rings[i].r < size * 0.08 && rings[i].l > rings[i].r * 0.7);
+    const ball = { c: P[p], r: Math.min(size * 0.45, L * 1.5 + size * 0.1) }, near = { ball, max: total * 0.12 }; let local = null;
+    // From the tip inwards: the outermost limb wins, so a spike on a head is found rather than the whole head.
+    const near8 = starts.length > 10 ? [...starts.slice(0, 6), ...starts.slice(6).filter((_, i, l) => i % Math.ceil(l.length / 5) === 0)] : starts;
+    for (const i of near8) {
       const a = rings[i], back = i ? rings[Math.max(0, i - 2)].c : P[p];
-      let tip = windowAt(m, a.c, Math.max(2 * a.r, cell), unit(sub(back, a.c)), 0.12); if (!tip) continue;
-      tip = toBase(m, tip, size, 0.12);
-      if (tip.width < 3 || tip.width > size * 0.15 || tip.length < tip.width * 0.75 || tip.length < 6) continue;
+      local ||= crop(m, ball.c, ball.r); let tip = windowAt(local, a.c, Math.max(2 * a.r, cell), unit(sub(back, a.c)), 0, near); if (!tip) continue;
+      tip = toBase(local, tip, size, near);
+      if (tip.width < 3 || tip.width > size * 0.12 || tip.length < tip.width * 0.75 || tip.length < 6) continue;
       if (tip.n[2] < -0.5 && P[p][2] < b.min[2] + size * 0.03) break; // a foot the artwork stands on
-      if (!found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 3)) found.push(tip); break;
+      if (!found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 3)) found.push({ ...tip, w: tip.w + 2 * slack, h: tip.h + 2 * slack }); break;
     }
     if (found.length >= 24) break;
   }
