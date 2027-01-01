@@ -8,7 +8,7 @@ Print Atelier takes a large 3D artwork, cuts it into pieces that fit a Bambu Lab
 
 - **Reads** STL, OBJ, 3MF and GLB files, closes small holes and merges overlapping bodies. STL and OBJ files can weigh 1 GB or more: very dense meshes are lightened to 1.5 million triangles, and the app shows the largest difference.
 - **Cuts** anything larger than the printer. Cuts are placed where the outline is shortest, and you can drag them on the artwork.
-- **Detaches extremities** such as horns, ears or fingers, found automatically or chosen with a click. Each one has a cutting window you can move, turn and resize: only what crosses the window is cut.
+- **Detaches extremities** such as arms, horns or spikes, found automatically or chosen with a click. Each one has a cutting window you can move, turn and resize: only what crosses the window is cut.
 - **Adds dowels**: matching holes on both sides of each cut, and the dowels to print with the pieces.
 - **Chooses settings** from four presets (balanced, draft, fine finish, strong) and from the shape: overhangs turn supports on, a small base adds a brim.
 - **Has an AI check the settings**: say what you need, copy the full Bambu Studio settings into Claude or ChatGPT, paste the answer back. Values outside safe limits are corrected or ignored, and temperatures are never taken from the answer.

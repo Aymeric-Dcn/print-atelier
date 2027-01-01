@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- Fix cuts that stopped working after several of them: the 3D engine kept a history that grew fivefold at every cut, until it ran out of memory
+- Find raised arms again, and not only the torch or the hand at their end
+- Only the window cuts: a neighbour brushing it, or a limb curling back, no longer blocks the cut
+- A part already detached can be cut again, in any order, and is split if it is too big for the printer
+- After a cut, going back to change it is always possible; a cut that fails says why and can be repaired with one button
+- Shorter cutting panel, one main action at the bottom, and a click on a piece shows it
+- If the 3D engine still runs out of memory, it restarts by itself with your work
+
 ## 1.3.1
 
 - Fix the search for extremities on detailed artworks, where it could run out of time or memory and find nothing
