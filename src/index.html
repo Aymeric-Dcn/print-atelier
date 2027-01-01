@@ -6,7 +6,7 @@
 <main class="app">
 <div class="stage" id="stage">
   <header><h1 data-t="title"></h1><p id="dims" data-t="loading"></p><div class="hist" role="group" data-l="history"><button id="undo" data-l="undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button><button id="redo" data-l="redo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12h3"/></svg></button></div><div class="lang" role="group" aria-label="Language"><button data-lang="en">EN</button><button data-lang="fr">FR</button></div></header>
-  <div id="wintools" role="group" data-l="winTools" hidden><button data-mode="translate" data-t="mMove"></button><button data-mode="rotate" data-t="mTurn"></button><button data-mode="scale" data-t="mSize"></button><button id="winflip" data-t="mFlip"></button><button id="winbase" data-t="mBase"></button><button id="winfit" data-t="mFit"></button><button id="windel" data-t="remove"></button></div>
+  <div id="wintools" role="group" data-l="winTools" hidden><button data-mode="translate" data-t="mMove"></button><button data-mode="rotate" data-t="mTurn"></button><button data-mode="scale" data-t="mSize"></button><button id="winbase" data-t="mBase"></button><button id="windel" data-t="remove"></button></div>
   <div class="view"><label id="exbox"><span data-t="spread"></span><input type="range" id="explode" min="0" max="100" value="35"></label><button id="recentre" data-t="recentre"></button></div>
   <div id="busy" role="status"><div><p id="busytext" data-t="loading"></p><button id="stop" data-t="cancel" hidden></button></div></div>
 </div>
@@ -29,17 +29,20 @@
   </section>
   <section data-step="cut">
     <h2 data-t="hCut"></h2>
-    <h3 data-t="hTips"></h3>
-    <p class="soft" data-t="tipsHelp"></p>
-    <div class="row" style="margin-top:0"><button id="findtips" data-t="findTips"></button><button id="picktip" data-t="pickTip" aria-pressed="false"></button></div>
-    <div id="wins"></div><div id="winmsg" class="msg" role="status" hidden></div>
-    <h3 data-t="hFit"></h3>
-    <p id="cutinfo"></p>
-    <div id="cuts"></div>
-    <div class="row"><button id="autocut" data-t="auto"></button><button id="addcut" data-t="add"></button></div>
-    <div class="row"><label class="f" style="flex:1"><span data-t="dowels"></span><select id="dowel"><option value="8" data-t="d8"></option><option value="6" data-t="d6"></option><option value="10" data-t="d10"></option><option value="0" data-t="d0"></option></select></label></div>
-    <button class="main" id="docut" style="margin-top:14px" data-t="cut"></button>
-    <ul id="pieces"></ul><div id="cutmsg" class="msg" role="status" hidden></div>
+    <div id="cutedit">
+      <p class="soft" data-t="tipsHelp"></p>
+      <div class="two"><button id="findtips" data-t="findTips"></button><button id="picktip" data-t="pickTip" aria-pressed="false"></button></div>
+      <div id="winmsg" class="msg" role="status" hidden></div>
+      <div id="tipbox"><h3 id="tiptitle"></h3><div id="wins"></div>
+      <div id="winedit" role="group" data-l="winTools" hidden></div></div>
+      <h3 data-t="hFit"></h3>
+      <p id="cutinfo"></p>
+      <div id="cuts"></div>
+      <div class="row"><button id="autocut" data-t="auto"></button><button id="addcut" data-t="add"></button></div>
+      <label class="f" style="margin-top:18px"><span data-t="dowels"></span><select id="dowel"><option value="8" data-t="d8"></option><option value="6" data-t="d6"></option><option value="10" data-t="d10"></option><option value="0" data-t="d0"></option></select></label>
+    </div>
+    <div id="cutres" hidden><h3 id="restitle"></h3><p class="soft" data-t="resHelp"></p><div id="cutmsg" class="msg" role="status" hidden></div><ul id="pieces"></ul></div>
+    <div id="cuterr" class="msg err" role="alert" hidden></div>
   </section>
   <section data-step="set">
     <h2 data-t="hSet"></h2>
@@ -62,7 +65,7 @@
     <button id="openfile" data-t="openIn" style="margin-top:10px" hidden></button>
     <ol class="soft steps"><li data-t="o1"></li><li data-t="o2"></li><li data-t="o3"></li></ol>
   </section>
-  <button class="main" id="next"></button>
+  <div class="bar"><button id="docut" data-t="cut"></button><button id="next"></button></div>
   <footer id="about" class="soft" hidden><span id="version"></span> <button id="checkupdate" data-t="checkUpd" hidden></button><div id="checkmsg" class="msg" role="status" hidden></div></footer>
 </div>
 </main>

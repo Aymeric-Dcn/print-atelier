@@ -6,7 +6,7 @@ import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MF, free, initCore, sizeOf, tidy } from './core/mesh.js';
 import { PIN, cutAll, depthOf, dowelMesh, planCuts, usable } from './core/cut.js';
-import { detach, findTips, toBase, windowAt, windowFrame } from './core/tips.js';
+import { detachAll, findTips, inspect, layFlat, toBase, windowAt, windowFrame } from './core/tips.js';
 import { analyse } from './core/analyse.js';
 import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, nearestLayer, parseAI, recommend, sanitize } from './core/settings.js';
 import { pack } from './core/pack.js';
@@ -19,7 +19,7 @@ import { modelPrompt, settingsPrompt } from './prompts.js';
 const $ = id => document.getElementById(id), AX = [0, 1, 2];
 const num = (x, d = 1) => x.toLocaleString(getLang() === 'fr' ? 'fr-FR' : 'en-GB', { maximumFractionDigits: d }), cm = x => num(x / 10);
 const MACH = { A2L: { size: [330, 320, 325] }, A1: { size: [256, 256, 256] }, 'A1 mini': { size: [180, 180, 180] } };
-const S = { solid: null, name: 'Totem', body: null, wins: [], off: [], sel: -1, cuts: [[], [], []], res: null, set: null, style: 'balanced', filament: 'PLA Basic' };
+const S = { solid: null, name: 'Totem', body: null, bodies: [], wins: [], off: [], sel: -1, cuts: [[], [], []], res: null, set: null, style: 'balanced', filament: 'PLA Basic' };
 const P = () => MACH[$('printer').value], prof = () => PROFILES[$('printer').value];
 // Messages are kept as functions, so they follow the language when it changes.
 const said = {};
@@ -78,13 +78,15 @@ const along = (a, o) => { // point of axis a closest to the mouse ray
   const d = new THREE.Vector3().setComponent(a, 1), w = o.clone().sub(ray.ray.origin), k = d.dot(ray.ray.direction), n = 1 - k * k;
   return n < 1e-4 ? null : (k * w.dot(ray.ray.direction) - w.dot(d)) / n; };
 rd.domElement.addEventListener('pointerdown', e => {
-  if (S.res || gizmo.axis) return; mouse(e);
+  if (S.res) { pressed = [e.clientX, e.clientY]; return; } if (gizmo.axis) return; mouse(e);
   if (S.pick) { e.stopImmediatePropagation(); pickAt(); return; }
   const h = ray.intersectObjects([...planes.children, ...winG.children.filter(c => c.userData.win !== undefined)])[0]; if (!h) return;
   if (h.object.userData.win !== undefined) { if (h.object.userData.win !== S.sel) { e.stopImmediatePropagation(); select(h.object.userData.win); } return; }
   const { a, i } = h.object.userData, t = along(a, h.point); if (t === null) return;
   drag = { a, i, o: h.point.clone(), t, from: S.cuts[a][i] }; oc.enabled = false; rd.domElement.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
 }, true);
+let pressed = null;
+rd.domElement.addEventListener('click', e => { if (!S.res || !pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 5) return; mouse(e); const h = ray.intersectObjects(body.children)[0]; if (h) light(body.children.indexOf(h.object)); });
 rd.domElement.addEventListener('pointermove', e => { if (!drag) return; mouse(e); const t = along(drag.a, drag.o); if (t !== null) { setCut(drag.a, drag.i, drag.from + t - drag.t); listCuts(); } });
 for (const n of ['pointerup', 'pointercancel']) rd.domElement.addEventListener(n, () => { if (drag) { drag = null; oc.enabled = true; mark(); } });
 
@@ -92,7 +94,8 @@ for (const n of ['pointerup', 'pointercancel']) rd.domElement.addEventListener(n
 const plan = () => tidy(() => planCuts(S.body, P()));
 const setCut = (a, i, v) => { S.own = true; const b = S.body.boundingBox(); S.cuts[a][i] = Math.min(b.max[a] - 3, Math.max(b.min[a] + 3, v)); showPlanes(); };
 const dropRes = () => { if (S.res) free(...S.res.pieces.flatMap(p => [p.m, p.flat]).filter(m => m && m !== S.body && m !== S.solid)); S.res = null; };
-const reset = () => { if (S.res) { dropRes(); show(); } $('pieces').innerHTML = ''; say('cutmsg'); refresh(); };
+const reset = () => { if (S.res) { dropRes(); show(); } $('pieces').innerHTML = ''; say('cutmsg'); say('cuterr'); refresh(); };
+const edit = () => { if (S.res) reset(); };
 const tooBig = () => { const b = S.body.boundingBox(), U = usable(P()); return [0, 1, 2].map(a => { const l = [b.min[a], ...[...S.cuts[a]].sort((x, y) => x - y), b.max[a]]; return l.some((v, i) => i && v - l[i - 1] > U[a] + 0.01); }); };
 function listCuts(rebuild) {
   const b = S.body.boundingBox(), bad = tooBig();
@@ -103,9 +106,7 @@ function listCuts(rebuild) {
     $('cuts').innerHTML = S.cuts.flatMap((l, a) => l.map((_, i) => `<div class="cut"><label for="c${a}-${i}"><b></b></label><button data-del="${a},${i}" aria-label="${t('removeLabel')}">${t('remove')}</button><input type="range" id="c${a}-${i}" data-cut="${a},${i}" min="0" max="1000" step="1"></div>`)).join('');
   }
   S.cuts.forEach((l, a) => l.forEach((v, i) => { const e = $(`c${a}-${i}`), d = e.closest('.cut'); e.value = (v - b.min[a]) / (b.max[a] - b.min[a]) * 1000; d.querySelector('b').textContent = t('cutAt', t('axis')[a], cm(v - b.min[a])); d.classList.toggle('bad', bad[a]); }));
-  $('docut').disabled = !n && !S.off.length; $('docut').textContent = t(S.res ? 'editCuts' : 'cut');
-  $('autocut').disabled = $('addcut').disabled = !!S.res;
-  $('cuts').querySelectorAll('input,button').forEach(e => { e.disabled = !!S.res; });
+  $('cutedit').hidden = !!S.res; $('cutres').hidden = !S.res; actions();
   listWins(); tabMarks(); mark();
 }
 $('cuts').addEventListener('change', () => { sliding = false; mark(); });
@@ -116,33 +117,45 @@ $('addcut').onclick = () => { // split the longest segment
   [2, 0, 1].forEach(a => { const l = [b.min[a], ...[...S.cuts[a]].sort((x, y) => x - y), b.max[a]]; l.forEach((v, i) => { if (i && v - l[i - 1] > best[0] + 0.01) best = [v - l[i - 1], a, (v + l[i - 1]) / 2]; }); });
   S.own = true; S.cuts[best[1]].push(best[2]); showPlanes(); listCuts(); };
 $('autocut').onclick = () => { S.own = false; S.cuts = plan(); showPlanes(); listCuts(); };
-const work = (key, fn) => new Promise(r => { $('busytext').textContent = t(key); $('busy').hidden = false; setTimeout(async () => { try { r(await fn()); } catch (e) { console.error(e); r({ error: e }); } finally { $('busy').hidden = true; } }, 40); });
-async function cut() {
-  const r = await work('wCut', () => tidy(() => {
-    const dia = +$('dowel').value, tips = [], dowels = {}; let m = S.solid, weak = 0;
-    for (const w of S.wins) { // the same windows again, this time with connectors
-      const d = detach(m, w, dia, S.cuts); m = d.rest; weak += d.weak;
-      for (const [k, n] of Object.entries(d.dowels)) dowels[k] = (dowels[k] || 0) + n;
-      for (const p of d.pieces) tips.push({ m: p.piece, flat: p.flat, n: w.n, k: AX.map(a => S.cuts[a].filter(c => c < w.q[a]).length) });
-    }
-    const r = cutAll(m, S.cuts, dia), U = usable(P()); let no = r.pieces.length;
-    for (const [k, n] of Object.entries(dowels)) r.dowels[k] = (r.dowels[k] || 0) + n;
-    for (const p of tips) { p.no = ++no; if (sizeOf(p.flat).some((v, i) => v > U[i])) p.flat = p.m; r.pieces.push(p); }
-    r.weak += weak; return r;
-  }));
-  if (r.error) { say('cutmsg', () => t('eCut'), true); return false; }
-  S.res = r; show(); showPieces(); refresh(); recentre(); return true;
+const work = (key, fn) => new Promise(r => { $('busytext').textContent = t(key); $('busy').hidden = false; setTimeout(async () => { try { r(await fn()); } catch (e) { console.error(e); if (dead(e)) await revive(); r({ error: e }); } finally { $('busy').hidden = true; } }, 40); });
+// Out of memory, the 3D engine stops for good and every later cut would fail: start it again with the saved work.
+const dead = e => e instanceof WebAssembly.RuntimeError || /abort|out of memory|memory access|allocation failed/i.test(e && e.message);
+async function revive() {
+  const last = +sessionStorage.getItem('revived') || 0; if (!hist[pos] || keptId !== hist[pos].id || Date.now() - last < 60e3) return say(tab === 'cut' ? 'cuterr' : 'loadmsg', () => t('eMemory'), true);
+  try { await tx('readwrite', o => o.put(JSON.stringify({ ...state(), cut: false }), 'state')); sessionStorage.setItem('revived', Date.now()); sessionStorage.setItem('say', '1'); location.reload(); await new Promise(() => {}); } catch (e) { console.error(e); }
 }
+async function cut() {
+  say('cuterr'); const r = await work('wCut', () => tidy(() => {
+    // The same windows again, this time with connectors.
+    const dia = +$('dowel').value, d = detachAll([{ m: S.solid }], S.wins, { dia, cuts: S.cuts }), U = usable(P()), r = cutAll(d.bodies[0].m, S.cuts, dia), big = m => sizeOf(m).some((v, i) => v > U[i]);
+    for (const [k, n] of Object.entries(d.dowels)) r.dowels[k] = (r.dowels[k] || 0) + n;
+    const add = (m, flat, b) => r.pieces.push({ m, flat, n: b.n, no: r.pieces.length + 1, k: AX.map(a => S.cuts[a].filter(c => c < b.q[a]).length) });
+    for (const b of d.bodies.slice(1)) {
+      const flat = layFlat(b); if (flat && !big(flat)) add(b.m, flat, b); else if (!big(b.m)) add(b.m, null, b);
+      else { const c = cutAll(b.m, planCuts(b.m, P()), dia); for (const p of c.pieces) add(p.m, null, b); for (const [k, n] of Object.entries(c.dowels)) r.dowels[k] = (r.dowels[k] || 0) + n; r.weak += c.weak; }
+    }
+    r.weak += d.weak; r.skipped = d.report.filter(x => x.state !== 'ok').length; return r;
+  }));
+  if (r.error) { say('cuterr', () => t('eCut'), true); return false; }
+  S.res = r; S.lit = -1; show(); showPieces(); refresh(); recentre(); return true;
+}
+// A piece chosen in the list, or on the artwork, stands out from the others.
+function light(i) {
+  S.lit = i === S.lit ? -1 : i; body.children.forEach((c, j) => { const off = S.lit >= 0 && j !== S.lit; c.material.transparent = off; c.material.opacity = off ? 0.18 : 1; c.material.depthWrite = !off; c.material.needsUpdate = true; });
+  [...$('pieces').children].forEach((e, j) => e.classList.toggle('on', j === S.lit)); if (S.lit >= 0) $('pieces').children[S.lit].scrollIntoView({ block: 'nearest' }); draw();
+}
+$('pieces').onclick = e => { const l = e.target.closest('li'); if (l) light([...$('pieces').children].indexOf(l)); };
 function showPieces() {
   const U = usable(P()); $('pieces').innerHTML = '';
-  S.res.pieces.forEach(p => { const s = sizeOf(p.flat || p.m), li = document.createElement('li'), big = s.some((v, i) => v > U[i] + 0.05); li.className = big ? 'err' : ''; for (const x of [t(p.n ? 'tipPiece' : 'piece', p.no), s.map(cm).join(' × ') + ' cm' + (big ? t('tooBig') : '')]) li.append(Object.assign(document.createElement('span'), { textContent: x })); $('pieces').append(li); });
-  const { dowels, weak, dust } = S.res;
+  $('restitle').textContent = t('nPieces', S.res.pieces.length);
+  S.res.pieces.forEach((p, i) => { const s = sizeOf(p.flat || p.m), li = document.createElement('li'), big = s.some((v, i) => v > U[i] + 0.05); li.className = big ? 'err' : ''; for (const x of [t(p.n ? 'tipPiece' : 'piece', p.no), s.map(cm).join(' × ') + ' cm' + (big ? t('tooBig') : '')]) li.append(Object.assign(document.createElement('span'), { textContent: x })); const dot = document.createElement('i'); dot.style.background = '#' + COL[i % COL.length].toString(16).padStart(6, '0'); li.firstChild.prepend(dot); $('pieces').append(li); });
+  const { dowels, weak, dust, skipped } = S.res; say('cuterr', skipped && (() => t('skipped', skipped)), true);
   say('cutmsg', () => {
     const d = Object.entries(dowels).filter(([k]) => parseFloat(k) !== PIN).map(([k, n]) => t('nDowels', n, num(parseFloat(k)), k.endsWith('D'))).join(', ');
     return [d && t('added', d), dowels[PIN] && t('pins', dowels[PIN], 2 * depthOf(PIN) - 1), weak && t('weak', weak), dust && t('dust', dust)].filter(Boolean).join(' ');
   });
 }
-$('docut').onclick = () => S.res ? reset() : cut();
+$('docut').onclick = () => { if (S.res) { reset(); recentre(); } else cut(); };
 $('dowel').onchange = () => { store('dowel', $('dowel').value); reset(); };
 
 /* ----- Extremities: cutting windows that can be moved, turned and resized ----- */
@@ -170,33 +183,54 @@ function showWins() {
 const select = i => { S.sel = i; showWins(); listWins(); };
 function setMode(m) { gizmo.setMode(m); gizmo.showZ = m !== 'scale'; document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m)); draw(); }
 document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
+// Every solid made for the preview, apart from the artwork itself.
+const made = () => [S.body, ...S.off, ...(S.others ? S.others.bodies.map(b => b.m) : [])].filter(x => x && x !== S.solid);
 // Applies every window without connectors, for the preview.
 async function applyWins() {
   // The selected window is applied last, on top of the others, which are kept as they are.
   const cur = S.wins[S.sel], rest = S.wins.filter(w => w !== cur), key = JSON.stringify(rest.map(w => [w.q, w.n, w.u, w.w, w.h]));
-  const put = (base, list) => { let m = base; const off = []; for (const w of list) { const d = detach(m, w); w.state = d.state; w.length = d.length; m = d.rest; off.push(...d.pieces.map(p => p.piece)); } return { m, off }; };
+  const put = (from, list) => { const d = detachAll(from, list); d.report.forEach((x, i) => { list[i].state = x.state; list[i].length = x.length; }); return d.bodies; };
   const run = () => tidy(() => {
-    const others = S.others && S.others.key === key ? S.others : { key, ...put(S.solid, rest) }, top = cur ? put(others.m, [cur]) : { m: others.m, off: [] };
-    return { others, m: top.m, off: [...others.off, ...top.off] };
+    const others = S.others && S.others.key === key ? S.others : { key, bodies: put([{ m: S.solid }], rest) };
+    return { others, bodies: cur ? put(others.bodies, [cur]) : others.bodies };
   });
-  const r = S.solid.numTri() > 2e5 ? await work('wCut', run) : run(); if (r.error) return say('winmsg', () => t('eCut'), true);
-  const old = [S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : [])], keep = new Set([S.solid, r.m, ...r.off, r.others.m, ...r.others.off]);
-  S.body = r.m; S.off = r.off; S.others = r.others; free(...old.filter(x => x && !keep.has(x)));
+  const r = S.solid.numTri() > 1e5 || S.wins.length > 3 ? await work('wCut', run) : run(); if (r.error) return say('winmsg', () => t('eCut'), true);
+  const old = made(), keep = new Set([S.solid, ...r.bodies.map(b => b.m), ...r.others.bodies.map(b => b.m)]);
+  S.bodies = r.bodies; S.body = r.bodies[0].m; S.off = r.bodies.slice(1).map(b => b.m); S.others = r.others; free(...new Set(old.filter(x => !keep.has(x))));
   if (!S.own) S.cuts = plan(); show(); refresh();
 }
 function listWins() {
-  if ($('wins').childElementCount !== S.wins.length || listWins.lang !== getLang()) {
-    listWins.lang = getLang();
-    $('wins').innerHTML = S.wins.map((_, i) => `<div class="win"><button data-win="${i}"></button><button data-rm="${i}" aria-label="${t('removeLabel')}">${t('remove')}</button><div class="two size"><label class="f">${t('winW')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-w"></label><label class="f">${t('winH')}<input type="number" min="0.2" max="100" step="0.1" id="w-${i}-h"></label></div><div class="move"><button data-slide="1">${t('toTip')}</button><button data-slide="-1">${t('toBody')}</button></div></div>`).join('');
+  const n = S.wins.length; $('tipbox').hidden = !n; $('tiptitle').textContent = t('hTips', n);
+  if ($('wins').childElementCount !== n || listWins.lang !== getLang()) $('wins').innerHTML = S.wins.map((_, i) => `<div class="win"><button data-win="${i}"></button><button data-rm="${i}" aria-label="${t('remove')} ${i + 1}">×</button></div>`).join('');
+  S.wins.forEach((w, i) => { const e = $('wins').children[i], ok = w.state === 'ok'; e.classList.toggle('bad', !ok); e.children[0].setAttribute('aria-pressed', i === S.sel); e.children[0].textContent = ok ? t('win', i + 1, cm(w.length)) : t('winBad', i + 1); });
+  // The selected window has its own small panel.
+  const w = S.wins[S.sel], box = $('winedit'), id = w ? S.sel + getLang() : ''; listWins.lang = getLang(); box.hidden = !w; if (!w) { box.dataset.id = ''; return; }
+  if (box.dataset.id !== id) {
+    box.dataset.id = id; box.innerHTML = `<p id="winhelp"></p><button data-act="repair">${t('repair')}</button><div class="two"><button data-slide="1">${t('toTip')}</button><button data-slide="-1">${t('toBody')}</button><button data-act="fit">${t('mFit')}</button><button data-act="flip">${t('mFlip')}</button></div><div class="two">${['w', 'h'].map(k => `<label class="f">${t(k === 'w' ? 'winW' : 'winH')}<input type="number" min="0.2" max="100" step="0.1" id="win-${k}"></label>`).join('')}</div>`;
   }
-  S.wins.forEach((w, i) => { const e = $('wins').children[i], on = i === S.sel; e.classList.toggle('bad', w.state !== 'ok'); e.children[0].setAttribute('aria-pressed', on); e.children[0].textContent = w.state === 'ok' ? t('win', i + 1, cm(w.length)) : t(w.state === 'empty' ? 'winEmpty' : 'winPartial', i + 1); e.children[2].hidden = e.children[3].hidden = !on; for (const k of ['w', 'h']) if (document.activeElement !== $(`w-${i}-${k}`)) $(`w-${i}-${k}`).value = Math.round(w[k]) / 10; });
-  $('wins').querySelectorAll('input,button').forEach(e => { e.disabled = !!S.res; }); $('findtips').disabled = $('picktip').disabled = !!S.res;
+  const bad = w.state && w.state !== 'ok'; $('winhelp').hidden = !bad; if (bad) $('winhelp').textContent = t({ partial: 'helpPartial', held: 'helpHeld' }[w.state] || 'helpEmpty'); box.querySelector('[data-act=repair]').hidden = !bad;
+  for (const k of ['w', 'h']) if (document.activeElement !== $('win-' + k)) $('win-' + k).value = Math.round(w[k]) / 10;
 }
 const removeWin = i => { S.wins.splice(i, 1); S.sel = S.wins.length ? Math.min(i, S.wins.length - 1) : -1; applyWins(); };
-$('wins').addEventListener('click', e => { const { win, rm, slide } = e.target.dataset; if (slide) slideWin(+slide); if (win) select(+win === S.sel ? -1 : +win); if (rm) removeWin(+rm); });
-$('wins').addEventListener('change', e => { const [, i, k] = e.target.id.split('-'), v = parseFloat(e.target.value) * 10; if (v >= 2 && v <= 1000) S.wins[i][k] = v; applyWins(); });
-$('winflip').onclick = () => { const w = S.wins[S.sel]; w.n = w.n.map(x => -x); applyWins(); };
-$('winfit').onclick = async () => { const w = S.wins[S.sel], b = await work('wFind', () => windowAt(S.solid, w.q, Math.max(w.w, w.h), w.n)); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); };
+$('wins').addEventListener('click', e => { const { win, rm } = e.target.dataset; if (win) select(+win === S.sel ? -1 : +win); if (rm) removeWin(+rm); });
+$('winedit').addEventListener('click', e => { const { slide, act } = e.target.dataset; if (slide) slideWin(+slide); if (act) ACT[act](); });
+$('winedit').addEventListener('change', e => { const k = e.target.id.slice(4), v = parseFloat(e.target.value) * 10; if (v >= 2 && v <= 1000) S.wins[S.sel][k] = v; applyWins(); });
+const ACT = {
+  flip() { const w = S.wins[S.sel]; w.n = w.n.map(x => -x); applyWins(); },
+  async fit() { const w = S.wins[S.sel], b = await work('wFind', () => windowAt(S.solid, w.q, Math.max(w.w, w.h), w.n)); if (!b || b.error) return say('winmsg', () => t('noFit'), true); say('winmsg'); Object.assign(w, b); applyWins(); },
+  // Tries the best fit here, then a larger window, then a few steps towards the tip.
+  async repair() {
+    const w = S.wins[S.sel], b = await work('wFind', () => tidy(() => {
+      const ok = x => inspect(S.solid, x).state === 'ok', d = Math.max(2, Math.min(w.w, w.h) / 5);
+      for (let i = 0; i < 9; i++) {
+        const q = w.q.map((x, a) => x + w.n[a] * d * i), f = windowAt(S.solid, q, Math.max(w.w, w.h), w.n); if (f) return f;
+        if (i < 5) for (const k of [1, 1.4, 2]) { const x = { ...w, q, w: w.w * k, h: w.h * k }; if (ok(x)) return x; }
+      }
+      return null;
+    }));
+    if (!b || b.error) return say('winmsg', () => t('noRepair'), true); say('winmsg'); Object.assign(w, b); applyWins();
+  }
+};
 // One small step along the limb, turning with it when a clean cut exists there.
 async function slideWin(dir) {
   const w = S.wins[S.sel], d = Math.max(1, Math.min(w.w, w.h) / 8) * dir, q = w.q.map((x, i) => x + w.n[i] * d), b = await work('wFind', () => windowAt(S.solid, q, Math.max(w.w, w.h), w.n));
@@ -210,7 +244,7 @@ $('findtips').onclick = async () => {
   const d = (a, b) => Math.hypot(...a.map((x, i) => x - b[i])), add = f.filter(x => !S.wins.some(w => d(w.q, x.q) < (w.w + x.w) / 2));
   S.wins.push(...add); say('winmsg', () => add.length ? t('found', add.length) : t('noTips')); await applyWins();
 };
-function setPick(on) { S.pick = !!on && !S.res; $('picktip').setAttribute('aria-pressed', S.pick); rd.domElement.style.cursor = S.pick ? 'crosshair' : ''; if (S.pick) say('winmsg', () => t('pickHelp')); }
+function setPick(on) { if (on) edit(); S.pick = !!on; $('picktip').setAttribute('aria-pressed', S.pick); rd.domElement.style.cursor = S.pick ? 'crosshair' : ''; if (S.pick) say('winmsg', () => t('pickHelp')); }
 $('picktip').onclick = () => { setPick(!S.pick); if (!S.pick) say('winmsg'); };
 async function pickAt() {
   const h = ray.intersectObjects(body.children)[0]; if (!h) return; setPick(false); say('winmsg');
@@ -274,9 +308,9 @@ $('applyai').onclick = () => {
 const ground = m => { const b = m.boundingBox(); return m.translate([-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]]); };
 // `same` = { k, turn }: the same artwork, resized by k or turned; cuts and extremities follow it.
 async function setSolid(m, same) {
-  const old = [S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : [])].filter(x => x && x !== S.solid), b = m.boundingBox();
+  const old = made(), b = m.boundingBox();
   const shift = [-(b.min[0] + b.max[0]) / 2, -(b.min[1] + b.max[1]) / 2, -b.min[2]], next = tidy(() => ground(m));
-  dropRes(); S.others = null; if (m !== S.solid) free(m); S.solid = next; S.body = next; S.off = []; free(...old);
+  dropRes(); S.others = null; if (m !== S.solid) free(m); S.solid = next; S.body = next; S.off = []; free(...new Set(old));
   if (same) {
     const { k = 1, turn = v => v } = same, dir = v => turn(v);
     S.wins = S.wins.map(w => ({ ...w, q: turn(w.q).map((x, i) => x * k + shift[i]), n: dir(w.n), u: dir(w.u), w: w.w * k, h: w.h * k, width: w.width && w.width * k }));
@@ -345,8 +379,8 @@ const arrows = () => { $('undo').disabled = pos <= 0; $('redo').disabled = pos >
 async function restore(solid, s) {
   moving = true; clearTimeout(marking);
   try {
-    const old = [S.body, ...S.off, S.others && S.others.m, ...(S.others ? S.others.off : [])].filter(x => x && x !== S.solid), same = solid === S.solid;
-    dropRes(); S.others = null; S.solid = S.body = solid; S.off = []; free(...old); setPick(false); $('pieces').innerHTML = ''; say('cutmsg'); say('winmsg'); say('aimsg');
+    const old = made(), same = solid === S.solid;
+    dropRes(); S.others = null; S.solid = S.body = solid; S.off = []; free(...new Set(old)); setPick(false); $('pieces').innerHTML = ''; say('cutmsg'); say('winmsg'); say('aimsg');
     $('printer').value = s.printer; $('dowel').value = s.dowel; buildFields();
     Object.assign(S, { name: s.name, wins: s.wins, cuts: s.cuts, own: true, set: s.set, style: s.style, filament: s.filament }); if (S.sel >= S.wins.length) S.sel = -1;
     if (S.wins.length) await applyWins(); else { show(); refresh(); } S.own = s.own; if (!same) recentre();
@@ -377,7 +411,7 @@ async function resume() {
   try {
     const json = await tx('readonly', o => o.get('state')), g = json && await tx('readonly', o => o.get('mesh')); if (!g) return false;
     store('opening', '1'); const m = new MF(new MF._Mesh({ numProp: 3, vertProperties: g.V, triVerts: g.T })); if (m.isEmpty()) throw new Error('empty');
-    await restore(m, JSON.parse(json)); say('loadmsg', () => t('resumed')); return true;
+    await restore(m, JSON.parse(json)); const sick = sessionStorage.getItem('say'); sessionStorage.removeItem('say'); say('loadmsg', () => t(sick ? 'memory' : 'resumed')); if (sick) go('cut'), say('winmsg', () => t('memory')); return true;
   } catch (e) { console.warn('Work not resumed:', e && e.message); return false; } finally { store('opening', ''); }
 }
 
@@ -385,7 +419,13 @@ async function resume() {
 const TABS = ['art', 'cut', 'set', 'out'], TITLE = { art: 'hWork', cut: 'hCut', set: 'hSet', out: 'hOut' }; let tab = 'art';
 function go(k) {
   tab = k; document.querySelectorAll('[data-step]').forEach(e => { e.hidden = e.dataset.step !== k; }); document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === k));
-  const n = TABS[TABS.indexOf(k) + 1]; $('next').hidden = !n; if (n) $('next').textContent = t('next', t(TITLE[n])); if (k !== 'cut' && S.pick) { setPick(false); say('winmsg'); }
+  actions(); if (k !== 'cut' && S.pick) { setPick(false); say('winmsg'); }
+}
+// One main action at a time at the bottom of the panel.
+function actions() {
+  const n = TABS[TABS.indexOf(tab) + 1], need = tab === 'cut' && !!S.solid && !S.res && (S.cuts.flat().length || S.wins.length) > 0;
+  $('docut').hidden = tab !== 'cut' || !(need || S.res); $('docut').textContent = t(S.res ? 'editCuts' : 'cut'); $('docut').className = need ? 'main' : '';
+  $('next').hidden = !n; if (n) $('next').textContent = need ? t('later') : t('next', t(TITLE[n])); $('next').className = need ? '' : 'main';
 }
 const tabMarks = () => document.querySelector('[data-tab=cut]').classList.toggle('warn', !S.res && (tooBig().some(Boolean) || S.wins.some(w => w.state && w.state !== 'ok')));
 document.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { go(b.dataset.tab); if (innerWidth > 860) scrollTo(0, 0); }; });
