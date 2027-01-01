@@ -43,6 +43,7 @@ export const pegHole = (g, h) => rod(2 * g.depth + 1, g.d / 2 + GAP, g.d, g.key)
 export const pegName = g => g.d + (g.key ? 'D' : '');
 // Matter left around a connector: beside it at the cut, beside it further in, and beyond its end.
 const marginOf = d => d < 4 ? [1.2, 0.7, 0.8] : d < 6 ? [2, 1.5, 2] : [3, 2.5, 3];
+const centroid = cs => { let A = 0, x = 0, y = 0; for (const p of cs.toPolygons()) for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length], w = a[0] * b[1] - b[0] * a[1]; A += w; x += (a[0] + b[0]) * w; y += (a[1] + b[1]) * w; } return [x / (3 * A), y / (3 * A)]; };
 const inradius = cs => { const b = cs.bounds(); let lo = 0, hi = Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) / 2; for (let i = 0; i < 9; i++) { const x = (lo + hi) / 2; if (cs.offset(-x, 'Round', 2, 24).isEmpty()) hi = x; else lo = x; } return lo; };
 /* Places connectors so that no hole ever shows. The artwork is sliced every millimetre over the whole depth of the hole, and a
    connector may only stand where every slice is solid around it. Slices stay right when a surface overlaps itself, which volumes do not. */
@@ -54,17 +55,16 @@ export function pegsFor(r, h, dia, avoid, comps = r.slice(h).decompose(), key = 
       const depth = depthOf(d), [side, deep, end] = marginOf(d); let room = comp.offset(-(d / 2 + side), 'Round', 2, 24);
       for (let z = 1; z <= depth + end + 0.5 && !room.isEmpty(); z++) for (const k of [z, -z]) room = room.intersect(level(Math.sign(k) * Math.min(z, depth + end)).offset(-(d / 2 + deep), 'Round', 2, 24));
       if (room.isEmpty() || room.area() < 1e-3) continue;
-      // Well inside first: two connectors far apart but away from the edges, closer to them only if there is no space otherwise.
-      const deepest = inradius(room), b = comp.bounds(), wide = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]); let pair = null, one = null;
-      for (const f of [0.6, 0.35, 0.15, 0]) {
-        const inner = f ? room.offset(-deepest * f, 'Round', 2, 24) : room; if (inner.isEmpty()) continue;
-        let c = inner.toPolygons().flat(); const st = Math.max(1, Math.floor(c.length / 60)); c = c.filter((p, i) => i % st === 0 && !avoid(p, d)); if (!c.length) continue;
-        if (!one) { const m = [0, 1].map(k => c.reduce((a, p) => a + p[k] / c.length, 0)); one = c.reduce((a, p) => Math.hypot(p[0] - m[0], p[1] - m[1]) < Math.hypot(a[0] - m[0], a[1] - m[1]) ? p : a); } // a point of the allowed area, near its middle
-        let D = 0, P = null; for (const p of c) for (const q of c) { const e = Math.hypot(p[0] - q[0], p[1] - q[1]); if (e > D) { D = e; P = [p, q]; } }
-        if (D > 1.6 * d + 1 && (!pair || D > pair.D * 1.5)) pair = { D, P }; if (pair && pair.D > wide * 0.3) break;
+      // On either side of the middle of the section, spaced but well inside: a fold or an arm far away is a poor place.
+      const deepest = inradius(room), [mx, my] = centroid(comp), size = Math.sqrt(comp.area()), apart = size * 0.45, c = [];
+      for (const f of [0.7, 0.5, 0.3, 0.1]) { const l = room.offset(-deepest * f, 'Round', 2, 24).toPolygons().flat(), st = Math.max(1, Math.ceil(l.length / 50)); l.forEach((p, i) => { if (i % st === 0 && !avoid(p, d)) c.push([p[0], p[1], f]); }); }
+      if (!c.length) continue; const off = (x, y) => Math.hypot(x - mx, y - my) / size; let pair = null, top = -Infinity;
+      for (let i = 0; i < c.length; i++) for (let j = 0; j < i; j++) {
+        const p = c[i], q = c[j], D = Math.hypot(p[0] - q[0], p[1] - q[1]); if (D <= 1.6 * d + 1) continue;
+        const v = Math.min(D, apart) / apart - Math.max(0, D - apart) / size - 2 * off((p[0] + q[0]) / 2, (p[1] + q[1]) / 2) + 0.4 * Math.min(p[2], q[2]); if (v > top) { top = v; pair = [p, q]; }
       }
-      if (!pair && (!one || avoid(one, d))) continue;
-      got = (pair ? pair.P : [one]).map(p => ({ p, d, depth })); if (key && got.length === 1 && d > PIN) got[0].key = true;
+      const one = c.reduce((a, p) => off(...p) - 0.3 * p[2] < off(...a) - 0.3 * a[2] ? p : a);
+      got = (pair || [one]).map(p => ({ p: [p[0], p[1]], d, depth })); if (key && got.length === 1 && d > PIN) got[0].key = true;
       break;
     }
     if (got) found.push(...got); else found.missing = (found.missing || 0) + 1;

@@ -141,6 +141,11 @@ test('connectors never come out of the surface, even when it overlaps itself', (
   for (const q of top.m.slice(103).toPolygons()) { const c = [0, 1].map(k => q.reduce((a, x) => a + x[k] / q.length, 0)), size = Math.max(...q.map(x => Math.hypot(x[0] - c[0], x[1] - c[1]))); if (size < 6) { holes++; assert.ok(Math.hypot(...c) + size < 40, 'the hole is under the body, not in the hem'); } }
   assert.ok(holes >= 2); assert.ok(cutAll(MF.cube([100, 100, 104]), [[], [], [100]], 8).pieces.every(p => p.m.genus() === 0), 'a 4 mm plate is not pierced');
 });
+test('connectors stand on both sides of the middle, not in a far arm', () => {
+  const body = MF.cylinder(200, 55, 50, 64), arm = MF.cube([75, 30, 200]).translate([40, -15, 0]), lump = MF.cylinder(200, 24, 24, 48).translate([125, 0, 0]), top = cutAll(MF.union([body, arm, lump]), [[], [], [100]], 8).pieces[1].m, at = [];
+  for (const q of top.slice(103).toPolygons()) { const c = [0, 1].map(k => q.reduce((a, x) => a + x[k] / q.length, 0)); if (q.every(x => Math.hypot(x[0] - c[0], x[1] - c[1]) < 6)) at.push(c); }
+  assert.equal(at.length, 2); assert.ok(at.every(c => c[0] < 75), `too far from the middle: ${at}`); assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][1] - at[1][1]) > 30);
+});
 test('separate solids that touch stay together: only the cuts make new pieces', () => {
   const m = assembly(), count = m.decompose().length; assert.ok(count > 30); const room = s => s.every((v, i) => v <= usable(A2L)[i]), arm = { q: [52.5, 0, 418.7], n: [0.21, 0, 0.98], u: [0, 1, 0], w: 50, h: 50 }, spike = { q: [0, 0, 484], n: [0, 0, 1], u: [1, 0, 0], w: 16, h: 16 };
   for (const list of [[arm], [arm, spike], [spike, arm]]) {
