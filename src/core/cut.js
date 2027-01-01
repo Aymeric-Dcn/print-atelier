@@ -1,5 +1,6 @@
 // Automatic cutting: plane placement, dowel holes, splitting.
 import { MF, fresh, inside, invert, sizeOf, tidy } from './mesh.js';
+import { regroup } from './groups.js';
 
 const toZ = (m, a) => a === 0 ? m.rotate([0, -90, 0]) : a === 1 ? m.rotate([90, 0, 0]) : m;
 const fromZ = (m, a) => a === 0 ? m.rotate([0, 90, 0]) : a === 1 ? m.rotate([-90, 0, 0]) : m;
@@ -73,7 +74,10 @@ function splitParts(m) { // separate disjoint bodies, keeping inner cavities wit
     return fresh(c.reduce((q, n) => q.subtract(invert(n)), p));
   }) };
 }
-export const cutAll = (m, cuts, dia) => tidy(() => { // dia = 0: no dowels
+const keyOf = m => { const b = m.boundingBox(); return [...b.min, ...b.max].map(x => x.toFixed(2)).join(); };
+// dia = 0: no dowels. `fits` tells whether a piece of a given size can be printed.
+export const cutAll = (m, cuts, dia, fits) => tidy(() => {
+  const solids = m.decompose().filter(p => p.volume() > 0), whole = new Set(solids.filter(p => { const b = p.boundingBox(); return !cuts.some((l, a) => l.some(c => c > b.min[a] + 0.01 && c < b.max[a] - 0.01)); }).map(keyOf));
   let pieces = [{ m, k: [0, 0, 0] }]; const dowels = {}; let weak = 0;
   for (const a of [2, 0, 1]) for (const at of [...cuts[a]].sort((x, y) => x - y)) {
     const nx = [];
@@ -88,7 +92,9 @@ export const cutAll = (m, cuts, dia) => tidy(() => { // dia = 0: no dowels
         };
         // Only the surroundings of the cut matter here: testing against the whole artwork would fill the memory.
         const b2 = r.boundingBox(), D = depthOf(dia) + 4, near = r.intersect(MF.cube([b2.max[0] - b2.min[0] + 2, b2.max[1] - b2.min[1] + 2, 2 * D]).translate([b2.min[0] - 1, b2.min[1] - 1, at - D]));
-        const pegs = pegsFor(near, at, dia, avoid); weak += pegs.missing || 0;
+        // Solids that touch count as one section, and a thin belt around a large section needs no connector of its own.
+        let comps = near.slice(at).offset(0.25, 'Miter').offset(-0.25, 'Miter').decompose(); if (solids.length > 1) { const top = Math.max(...comps.map(c => c.area())); comps = comps.filter(c => c.area() > top * 0.03); }
+        const pegs = pegsFor(near, at, dia, avoid, comps); weak += pegs.missing || 0;
         if (pegs.length) { const h = MF.union(pegs.map(g => pegHole(g, at))); up = up.subtract(h); lo = lo.subtract(h); }
         for (const g of pegs) dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1;
       }
@@ -96,12 +102,13 @@ export const cutAll = (m, cuts, dia) => tidy(() => { // dia = 0: no dowels
     }));
     pieces = nx;
   }
-  const out = []; let dust = 0;
+  let out = [], dust = 0;
   const any = cuts.some(c => c.length);
   for (const p of pieces) {
     if (!any) { out.push(p); continue; }
     const s = splitParts(p.m); dust += s.dust; for (const q of s.parts) out.push({ m: q, k: p.k });
   }
+  if (any && out.length > 1) out = regroup(out.map(p => ({ ...p, loose: whole.has(keyOf(p.m)) })), fits);
   out.sort((x, y) => x.k[2] - y.k[2] || x.k[0] - y.k[0] || x.k[1] - y.k[1]);
   out.forEach((p, i) => { p.no = i + 1; });
   return { pieces: out, dowels, weak, dust };

@@ -2,6 +2,7 @@
 // and separate only that part, with a connector in both sides.
 import { CS, MF, free, fresh, sizeOf, tidy } from './mesh.js';
 import { depthOf, pegHole, pegName, pegsFor } from './cut.js';
+import { followers } from './groups.js';
 
 const AX3 = [0, 1, 2], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], len = a => Math.hypot(...a);
@@ -62,17 +63,18 @@ const away = (m, t) => { const b = m.boundingBox(), r = Math.hypot(t.w, t.h) / 2
 const around = (m, t, f) => tidy(() => m.intersect(MF.cube([t.w + 2, t.h + 2, 2], true).transform(f.back)).transform(f.into));
 /* Only the window itself cuts, not the endless plane it lies on: a limb may curl back across
    that plane, and a neighbour may brush the window, without blocking the cut. */
-function split(m, t) {
+function split(m, t, all = false) { // all: solids carried by the detached part leave with it
   const f = frame(t.q, t.n, t.u), none = partial => ({ f, lo: m, taken: [], others: [], partial }); if (away(m, t)) return none(false);
   const win = CS.square([t.w, t.h], true), face = (turned, z) => turned.slice(z).intersect(win), hit = face(around(m, t, f), 0); if (hit.area() < 0.05) return none(false);
   const sort = knife => tidy(() => {
-    const taken = [], others = []; let tied = false;
+    const taken = [], others = [], low = [], free = []; let tied = false;
     for (const c of m.subtract(thin(knife, f)).decompose()) {
       const turned = !away(c, t) && c.volume() >= 1 && around(c, t, f), up = turned && face(turned, KERF / 2 + 0.005);
-      if (!up || up.area() < 0.05) others.push(c);
+      if (!up || up.area() < 0.05) { others.push(c); if (c.volume() >= 1) (!away(c, t) && face(around(c, t, f), -KERF / 2 - 0.005).area() >= 0.05 ? low : free).push(c); }
       else if (face(turned, -KERF / 2 - 0.005).area() < 0.05) taken.push({ c, up });
-      else { others.push(c); tied = true; }
+      else { others.push(c); low.push(c); tied = true; }
     }
+    if (all && free.length) followers(taken.map(x => x.c), low, free).forEach((l, i) => { if (l.length) { taken[i].c = fresh(taken[i].c, ...l); for (const c of l) others.splice(others.indexOf(c), 1); } });
     return { taken, others, tied };
   });
   let r = sort(win);
@@ -85,7 +87,7 @@ function split(m, t) {
 const measure = s => { let length = 0, volume = 0; for (const c of s.taken) { length = Math.max(length, c.transform(s.f.into).boundingBox().max[2]); volume += c.volume(); } return { length, volume }; };
 
 // What a window does: 'ok' with what it detaches, 'partial' when it is too small, 'held' when the part is attached elsewhere too, 'empty' when it touches nothing.
-export const inspect = (m, t) => tidy(() => { const s = split(m, t), r = measure(s); return { state: s.partial || (s.taken.length ? 'ok' : 'empty'), ...r, pieces: s.partial ? [] : s.taken }; });
+export const inspect = (m, t) => tidy(() => { const s = split(m, t, true), r = measure(s); return { state: s.partial || (s.taken.length ? 'ok' : 'empty'), ...r, pieces: s.partial ? [] : s.taken }; });
 
 // Best window around a point inside a limb, or null when nothing separates cleanly there.
 // `near` = { ball: { c, r }, max }: m is only the part of the artwork inside that ball; a piece that reaches its edge is not detached.
@@ -132,7 +134,7 @@ function connect(m, piece, t, f, win, dia, cuts = [[], [], []], wins = []) {
 }
 // Applies a window, or returns m unchanged with the reason in `state`. dia = 0: no connector. `flat` is the piece laid on its cut face, ready to print.
 export const detach = (m, t, dia = 0, cuts = [[], [], []], wins = []) => tidy(() => {
-  const s = split(m, t); if (s.partial || !s.taken.length) return { state: s.partial || 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
+  const s = split(m, t, true); if (s.partial || !s.taken.length) return { state: s.partial || 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
   let rest = s.others; const { f } = s, dowels = {}; let weak = 0; if (!rest.length) return { state: 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
   const pieces = s.taken.map(piece => {
     const g = dia && connect(m, piece, t, f, s.win, dia, cuts, wins); if (!g) return { piece: fresh(piece), into: f.into }; weak += g.weak;
@@ -149,13 +151,15 @@ const pass = (m, wins, trim = []) => tidy(() => {
     const win = trim[wins.indexOf(t)] || CS.square([t.w, t.h], true), taken = [], faces = []; let tied = false, length = 0;
     for (const x of comps) {
       if (x.size < 1 || away(x.c, t)) continue; const turned = around(x.c, t, frames[i]), on = z => { const s = turned.slice(z).intersect(win); return s.area() >= 0.05 && s; }, up = on(KERF / 2 + 0.005);
-      if (up && on(-KERF / 2 - 0.005)) tied = true; else if (up) { taken.push(x); faces.push(up); length = Math.max(length, x.c.transform(frames[i].into).boundingBox().max[2]); }
+      const down = on(-KERF / 2 - 0.005); if (down) x.low = true; if (up && down) tied = true; else if (up) { taken.push(x); faces.push(up); length = Math.max(length, x.c.transform(frames[i].into).boundingBox().max[2]); }
     }
     if (tied && taken.length && !trim.length) cutAgain[wins.indexOf(t)] = CS.union(faces).offset(0.25, 'Round', 2, 12).intersect(win);
     if (tied || !taken.length || taken.some(x => x.up >= 0)) left.push(t); else { for (const x of taken) x.up = i; clean.push({ t, length }); }
   });
   if (cutAgain.length) return { cutAgain }; // a window nicked its neighbour: cut along the detached sections only
   if (left.length) return { left, clean: clean.map(x => x.t) };
+  const parts = comps.filter(x => x.up >= 0), anchors = comps.filter(x => x.up < 0 && x.low).map(x => x.c), loose = comps.filter(x => x.up < 0 && !x.low && x.size >= 1);
+  followers(parts.map(x => x.c), anchors, loose.map(x => x.c)).forEach((l, i) => { if (!l.length) return; parts[i].c = fresh(parts[i].c, ...l); const e = clean[parts[i].up]; if (e) e.length = Math.max(e.length, parts[i].c.transform(frames[parts[i].up].into).boundingBox().max[2]); for (const c of l) comps.splice(comps.findIndex(x => x.c === c), 1); });
   const rest = comps.filter(x => x.up < 0); if (!rest.length) return null;
   return { left, bodies: [{ m: fresh(...rest.map(x => x.c)) }, ...comps.filter(x => x.up >= 0).map(x => ({ m: fresh(x.c), into: frames[x.up].into, n: near[x.up].n, q: near[x.up].q, win: near[x.up] }))], report: wins.map(t => { const c = clean.find(x => x.t === t); return c ? { state: 'ok', length: c.length } : { state: 'empty', length: 0 }; }) };
 });
@@ -213,9 +217,13 @@ export const findTips = whole => tidy(() => {
     }
     return D;
   };
-  const top = D => { let k = 0; for (let i = 1; i < N; i++) if (isFinite(D[i]) && !(D[i] <= D[k])) k = i; return k; };
+  const top = D => { let k = -1; for (let i = 0; i < N; i++) if (isFinite(D[i]) && (k < 0 || D[i] > D[k])) k = i; return Math.max(k, 0); };
   // Middle of the body: the point whose farthest end is nearest.
-  const far = new Float64Array(N); let s0 = 0; for (let r = 0; r < 5; r++) { const D = walk(s0); if (r) for (let i = 0; i < N; i++) if (isFinite(D[i])) far[i] = Math.max(far[i], D[i]); s0 = r ? top(far) : top(D); }
+  const far = new Float64Array(N); let s0 = 0;
+  { // start on the largest connected surface, not on a small solid lying beside it
+    const seen = new Uint8Array(N); let most = 0; for (let i = 0; i < N; i++) { if (seen[i]) continue; const st = [i]; seen[i] = 1; let n = 0; while (st.length) { const x = st.pop(); n++; for (const y of nb[x]) if (!seen[y]) { seen[y] = 1; st.push(y); } } if (n > most) { most = n; s0 = i; } }
+  }
+  for (let r = 0; r < 5; r++) { const D = walk(s0); if (r) for (let i = 0; i < N; i++) if (isFinite(D[i])) far[i] = Math.max(far[i], D[i]); s0 = r ? top(far) : top(D); }
   let mid = 0; for (let i = 1; i < N; i++) if (far[i] && (!far[mid] || far[i] < far[mid])) mid = i;
   const D = walk(mid), order = [...D.keys()].filter(i => isFinite(D[i])).sort((x, y) => D[y] - D[x]);
   // Peaks and the level where each one joins a higher neighbour.

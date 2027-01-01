@@ -10,7 +10,7 @@ import { analyse } from '../src/core/analyse.js';
 import { parseAI, recommend } from '../src/core/settings.js';
 import { pack } from '../src/core/pack.js';
 import { bambuConfig, build3mf } from '../src/core/project.js';
-import { figure } from './figure.mjs';
+import { assembly, figure } from './figure.mjs';
 import { sampleSolid } from '../src/core/sample.js';
 import { TEXT } from '../src/i18n.js';
 import { settingsPrompt } from '../src/prompts.js';
@@ -131,6 +131,17 @@ test('a neighbour inside the window does not block the cut', () => {
   const post = (x, r, h) => MF.cylinder(h, r, r, 32).translate([x, 0, 15]), m = MF.union([MF.cube([120, 60, 30], true), post(-20, 10, 60), post(20, 20, 60)]), w = { q: [-20, 0, 40], n: [0, 0, 1], u: [1, 0, 0], w: 60, h: 40 };
   const d = detach(m, w); assert.equal(d.state, 'ok'); assert.equal(d.pieces.length, 1); near(d.pieces[0].piece.volume(), MF.cylinder(35, 10, 10, 32).volume(), 0.005);
   const loop = MF.union([MF.cube([120, 60, 30], true), post(-40, 10, 60), post(40, 10, 60), MF.cube([100, 20, 20], true).translate([0, 0, 75])]); assert.equal(inspect(loop, { ...w, q: [-40, 0, 40], w: 30 }).state, 'held');
+});
+test('a small solid beside the artwork does not hide its extremities', () => {
+  const m = beast(), cube = MF.cube([9, 9, 9]).translate([-100, -95, 0]); assert.equal(findTips(MF.union([cube, m])).length, 4);
+});
+test('separate solids that touch stay together: only the cuts make new pieces', () => {
+  const m = assembly(), count = m.decompose().length; assert.ok(count > 30); const room = s => s.every((v, i) => v <= usable(A2L)[i]), arm = { q: [52.5, 0, 418.7], n: [0.21, 0, 0.98], u: [0, 1, 0], w: 50, h: 50 }, spike = { q: [0, 0, 484], n: [0, 0, 1], u: [1, 0, 0], w: 16, h: 16 };
+  for (const list of [[arm], [arm, spike], [spike, arm]]) {
+    const d = detachAll([{ m }], list, { dia: 8 }); assert.equal(d.bodies.length, list.length + 1); const top = d.bodies.find(b => b.m.boundingBox().max[2] > 560); assert.equal(top.m.decompose().length, 6, 'the flame and the beads leave with the arm');
+    const r = cutAll(d.bodies[0].m, planCuts(d.bodies[0].m, A2L), 8, room); assert.equal(r.pieces.length, 2); assert.equal(r.pieces.flatMap(p => p.m.decompose()).length, count - 5 + 1);
+  }
+  const legs = MF.union([MF.cube([30, 30, 500]), MF.cube([30, 30, 500]).translate([100, 0, 0]), MF.cube([130, 30, 30]).translate([0, 0, 470])]), r = cutAll(legs, planCuts(legs, A2L), 8, room); assert.equal(r.pieces.length, 3, 'two legs apart are still two pieces');
 });
 test('tidy frees what is not returned', () => {
   const m = MF.cube([10, 10, 10]); let lost, inner;

@@ -130,12 +130,12 @@ const spare = () => { if (!S.others) return; const keep = new Set([S.solid, S.bo
 async function cut() {
   say('cuterr'); spare(); const r = await work('wCut', () => tidy(() => {
     // The same windows again, this time with connectors.
-    const dia = +$('dowel').value, d = detachAll([{ m: S.solid }], S.wins, { dia, cuts: S.cuts }), U = usable(P()), r = cutAll(d.bodies[0].m, S.cuts, dia), big = m => sizeOf(m).some((v, i) => v > U[i]);
+    const dia = +$('dowel').value, d = detachAll([{ m: S.solid }], S.wins, { dia, cuts: S.cuts }), U = usable(P()), room = s => s.every((v, i) => v <= U[i]), r = cutAll(d.bodies[0].m, S.cuts, dia, room), big = m => sizeOf(m).some((v, i) => v > U[i]);
     for (const [k, n] of Object.entries(d.dowels)) r.dowels[k] = (r.dowels[k] || 0) + n;
     const add = (m, flat, b) => r.pieces.push({ m, flat, n: b.n, no: r.pieces.length + 1, k: AX.map(a => S.cuts[a].filter(c => c < b.q[a]).length) });
     for (const b of d.bodies.slice(1)) {
       const flat = layFlat(b); if (flat && !big(flat)) add(b.m, flat, b); else if (!big(b.m)) add(b.m, null, b);
-      else { const c = cutAll(b.m, planCuts(b.m, P()), dia); for (const p of c.pieces) add(p.m, null, b); for (const [k, n] of Object.entries(c.dowels)) r.dowels[k] = (r.dowels[k] || 0) + n; r.weak += c.weak; }
+      else { const c = cutAll(b.m, planCuts(b.m, P()), dia, room); for (const p of c.pieces) add(p.m, null, b); for (const [k, n] of Object.entries(c.dowels)) r.dowels[k] = (r.dowels[k] || 0) + n; r.weak += c.weak; }
     }
     r.weak += d.weak; r.skipped = d.report.filter(x => x.state !== 'ok').length; return r;
   }));
