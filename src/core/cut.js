@@ -1,5 +1,5 @@
 // Automatic cutting: plane placement, dowel holes, splitting.
-import { MF, inside, invert, sizeOf } from './mesh.js';
+import { MF, fresh, inside, invert, sizeOf, tidy } from './mesh.js';
 
 const toZ = (m, a) => a === 0 ? m.rotate([0, -90, 0]) : a === 1 ? m.rotate([90, 0, 0]) : m;
 const fromZ = (m, a) => a === 0 ? m.rotate([0, 90, 0]) : a === 1 ? m.rotate([-90, 0, 0]) : m;
@@ -52,8 +52,8 @@ export function pegsFor(r, h, dia, avoid, comps = r.slice(h).decompose(), key = 
       const bb = ins.bounds(); c.push([(bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2]);
       c = c.filter(p => {
         if (avoid(p, d)) return false;
-        const t = MF.cylinder(2 * depth + (d < 4 ? 2 : 3), d / 2 + wall * 0.6, d / 2 + wall * 0.6, 16, true).translate([p[0], p[1], h]);
-        return r.intersect(t).volume() > 0.985 * t.volume();
+        return tidy(() => { const t = MF.cylinder(2 * depth + (d < 4 ? 2 : 3), d / 2 + wall * 0.6, d / 2 + wall * 0.6, 16, true).translate([p[0], p[1], h]);
+        return r.intersect(t).volume() > 0.985 * t.volume(); });
       });
       if (!c.length) continue;
       let A = c[0], B = null, D = 0;
@@ -70,30 +70,30 @@ function splitParts(m) { // separate disjoint bodies, keeping inner cavities wit
   const all = m.decompose(), pos = all.filter(p => p.volume() > 0), neg = all.filter(p => p.volume() < -1); // smaller ones are flakes left by a damaged mesh
   return { dust: pos.filter(p => p.volume() < 10).length, parts: pos.filter(p => p.volume() >= 10).map(p => {
     const c = neg.filter(n => inside(n.boundingBox(), p.boundingBox()));
-    return c.reduce((q, n) => q.subtract(invert(n)), p);
+    return fresh(c.reduce((q, n) => q.subtract(invert(n)), p));
   }) };
 }
-export function cutAll(m, cuts, dia) { // dia = 0: no dowels
-  let pieces = [{ m, k: [0, 0, 0] }], dowels = {}, weak = 0;
+export const cutAll = (m, cuts, dia) => tidy(() => { // dia = 0: no dowels
+  let pieces = [{ m, k: [0, 0, 0] }]; const dowels = {}; let weak = 0;
   for (const a of [2, 0, 1]) for (const at of [...cuts[a]].sort((x, y) => x - y)) {
     const nx = [];
-    for (const pc of pieces) {
+    for (const pc of pieces) nx.push(...tidy(() => {
       const b = pc.m.boundingBox();
-      if (b.min[a] >= at - 0.01 || b.max[a] <= at + 0.01) { if (b.min[a] >= at - 0.01) pc.k[a]++; nx.push(pc); continue; }
+      if (b.min[a] >= at - 0.01 || b.max[a] <= at + 0.01) { if (b.min[a] >= at - 0.01) pc.k[a]++; return [pc]; }
       const r = toZ(pc.m, a); let [up, lo] = r.splitByPlane([0, 0, 1], at);
       if (dia) {
         const avoid = (p, d) => { // keep dowels away from the other cut planes (rotated -> original coordinates)
           const w = a === 0 ? [at, p[1], -p[0]] : a === 1 ? [p[0], at, -p[1]] : [p[0], p[1], at];
           return [0, 1, 2].some(o => o !== a && cuts[o].some(c => Math.abs(c - w[o]) < d / 2 + 3));
         };
-        const pegs = pegsFor(r, at, dia, avoid); weak += pegs.missing || 0;
-        for (const g of pegs) {
-          const h = pegHole(g, at);
-          up = up.subtract(h); lo = lo.subtract(h); dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1;
-        }
+        // Only the surroundings of the cut matter here: testing against the whole artwork would fill the memory.
+        const b2 = r.boundingBox(), D = depthOf(dia) + 4, near = r.intersect(MF.cube([b2.max[0] - b2.min[0] + 2, b2.max[1] - b2.min[1] + 2, 2 * D]).translate([b2.min[0] - 1, b2.min[1] - 1, at - D]));
+        const pegs = pegsFor(near, at, dia, avoid); weak += pegs.missing || 0;
+        if (pegs.length) { const h = MF.union(pegs.map(g => pegHole(g, at))); up = up.subtract(h); lo = lo.subtract(h); }
+        for (const g of pegs) dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1;
       }
-      nx.push({ m: fromZ(lo, a), k: [...pc.k] }); const k = [...pc.k]; k[a]++; nx.push({ m: fromZ(up, a), k });
-    }
+      const k = [...pc.k]; k[a]++; return [{ m: fresh(fromZ(lo, a)), k: [...pc.k] }, { m: fresh(fromZ(up, a)), k }];
+    }));
     pieces = nx;
   }
   const out = []; let dust = 0;
@@ -105,7 +105,7 @@ export function cutAll(m, cuts, dia) { // dia = 0: no dowels
   out.sort((x, y) => x.k[2] - y.k[2] || x.k[0] - y.k[0] || x.k[1] - y.k[1]);
   out.forEach((p, i) => { p.no = i + 1; });
   return { pieces: out, dowels, weak, dust };
-}
+});
 export function dowelMesh(name) { // '8', or '6D' for a keyed one
   const d = parseFloat(name), L = 2 * depthOf(d) - 1, c = d * 0.1;
   const m = MF.cylinder(c, d / 2 - c, d / 2, 40).add(MF.cylinder(L - 2 * c, d / 2, d / 2, 40).translate([0, 0, c])).add(MF.cylinder(c, d / 2, d / 2 - c, 40).translate([0, 0, L - c]));

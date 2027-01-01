@@ -23,6 +23,8 @@ export function tidy(fn) {
   try { r = fn(); } finally { scopes.pop(); const keep = new Set(); each(r, x => keep.add(x)); for (const x of made) if (keep.has(x)) { if (scopes.length) scopes.at(-1).add(x); } else if (!x.isDeleted()) x.delete(); }
   return r;
 }
+// `new MF` is not caught by the wrappers above: solids built by hand go through here.
+const own = m => { if (scopes.length) scopes.at(-1).add(m); return m; };
 export const free = (...l) => l.forEach(r => each(r, x => { if (!x.isDeleted()) x.delete(); }));
 
 function weld(pos) { // pos: raw triangles, 9 numbers each
@@ -109,5 +111,16 @@ export function toSolid(pos) { // returns {m, repaired, lost}
   return { m, repaired: true, lost: lost / (T.length / 3) };
 }
 // Turns an inside-out body right side out.
-export const invert = m => { const g = m.getMesh(); return new MF(new MF._Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: Uint32Array.from(flip(g.triVerts)) })); };
+export const invert = m => { const g = m.getMesh(); return own(new MF(new MF._Mesh({ numProp: g.numProp, vertProperties: g.vertProperties, triVerts: Uint32Array.from(flip(g.triVerts)) }))); };
+/* A solid remembers which body each triangle came from, and joining parts multiplies that list:
+   after ten cuts it filled the memory. Nothing here needs it, so it is dropped after every cut. */
+export const fresh = (...list) => { // several separate bodies become one solid
+  if (list.length === 1) return list[0].asOriginal();
+  const gs = list.map(m => m.getMesh()), nV = gs.reduce((a, g) => a + g.vertProperties.length / g.numProp, 0), nT = gs.reduce((a, g) => a + g.triVerts.length, 0), V = new Float32Array(nV * 3), T = new Uint32Array(nT), from = [], to = []; let v = 0, k = 0;
+  for (const g of gs) {
+    const P = g.vertProperties, n = P.length / g.numProp; if (g.numProp === 3) V.set(P, v * 3); else for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) V[(v + i) * 3 + j] = P[i * g.numProp + j];
+    const I = g.triVerts; for (let i = 0; i < I.length; i++) T[k + i] = I[i] + v; g.mergeFromVert.forEach(x => from.push(x + v)); g.mergeToVert.forEach(x => to.push(x + v)); v += n; k += I.length;
+  }
+  return own(new MF(new MF._Mesh({ numProp: 3, vertProperties: V, triVerts: T, mergeFromVert: Uint32Array.from(from), mergeToVert: Uint32Array.from(to) })));
+};
 export const sizeOf = m => { const b = m.boundingBox(); return [0, 1, 2].map(i => b.max[i] - b.min[i]); };
