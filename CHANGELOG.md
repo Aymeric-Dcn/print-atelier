@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.3
+
+- Connectors no longer come out of the sculpture: each one is checked over its whole depth, with 2 to 3 mm of matter around it (less on very thin parts)
+- Connectors stand further from the edges; where none fits inside, a smaller one is used, or none
+
 ## 1.4.2
 
 - Artworks assembled from separate solids (columns, bricks, rings) stay together: only the chosen cuts make new pieces
