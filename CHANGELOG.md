@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.2
+
+- Artworks assembled from separate solids (columns, bricks, rings) stay together: only the chosen cuts make new pieces
+- What a detached part carries, such as the flame of a torch, leaves with it
+- Fix the search for extremities when a small separate solid stands beside the artwork
+
 ## 1.4.1
 
 - Fix the app restarting instead of creating the Bambu Studio file on detailed artworks: cutting now needs less than half the memory, and is faster

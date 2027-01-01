@@ -47,6 +47,7 @@ npm run dist:win     # installers, on Windows
 | `src/core/stream.js`, `src/reader.worker.js` | Large files, read and lightened in the background |
 | `src/core/cut.js` | Cut placement, dowels, splitting |
 | `src/core/tips.js` | Extremities and cutting windows |
+| `src/core/groups.js` | Keeps touching solids together after a cut |
 | `src/core/settings.js` | Presets, limits, AI answer parsing |
 | `src/core/project.js` | Bambu Studio `.3mf` writer |
 | `src/app.js`, `src/i18n.js` | Interface and its two languages |
@@ -58,6 +59,7 @@ To release, update `version` in `package.json` and `CHANGELOG.md`, then push a t
 
 - The `.3mf` layout follows the Bambu Studio source code and its system presets. Check the preview in Bambu Studio before printing.
 - Dowel holes have 0.15 mm of clearance on the radius. Print one test joint first: the right value depends on the filament.
+- Solids that only touch are kept in one piece, but the slicer joins them only if they really meet. Join them in Blender (Boolean, Union) for a strong print.
 - Badly damaged meshes may need repair in Blender. The app says so when part of a surface could not be recovered.
 
 ## Licence
