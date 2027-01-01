@@ -2,7 +2,7 @@ import { before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8 } from 'fflate';
-import { MF, initCore, sizeOf, tidy, toSolid } from '../src/core/mesh.js';
+import { MF, fresh, initCore, sizeOf, tidy, toSolid } from '../src/core/mesh.js';
 import { LIMIT, readMesh } from '../src/core/stream.js';
 import { cutAll, dowelMesh, planCuts, usable } from '../src/core/cut.js';
 import { detach, detachAll, findTips, inspect, layFlat, windowAt } from '../src/core/tips.js';
@@ -134,6 +134,12 @@ test('a neighbour inside the window does not block the cut', () => {
 });
 test('a small solid beside the artwork does not hide its extremities', () => {
   const m = beast(), cube = MF.cube([9, 9, 9]).translate([-100, -95, 0]); assert.equal(findTips(MF.union([cube, m])).length, 4);
+});
+test('connectors never come out of the surface, even when it overlaps itself', () => {
+  const disc = (h, r, z) => MF.cylinder(h, r, r, 64).translate([0, 0, z]), m = fresh(disc(106, 100, 0), disc(104, 98, 0.5), disc(300, 40, 104)), r = cutAll(m, [[], [], [100]], 8); // a hem only 6 mm thick around a body
+  assert.equal(r.dowels[8], 2); const top = r.pieces.find(p => p.m.boundingBox().max[2] > 300); let holes = 0;
+  for (const q of top.m.slice(103).toPolygons()) { const c = [0, 1].map(k => q.reduce((a, x) => a + x[k] / q.length, 0)), size = Math.max(...q.map(x => Math.hypot(x[0] - c[0], x[1] - c[1]))); if (size < 6) { holes++; assert.ok(Math.hypot(...c) + size < 40, 'the hole is under the body, not in the hem'); } }
+  assert.ok(holes >= 2); assert.ok(cutAll(MF.cube([100, 100, 104]), [[], [], [100]], 8).pieces.every(p => p.m.genus() === 0), 'a 4 mm plate is not pierced');
 });
 test('separate solids that touch stay together: only the cuts make new pieces', () => {
   const m = assembly(), count = m.decompose().length; assert.ok(count > 30); const room = s => s.every((v, i) => v <= usable(A2L)[i]), arm = { q: [52.5, 0, 418.7], n: [0.21, 0, 0.98], u: [0, 1, 0], w: 50, h: 50 }, spike = { q: [0, 0, 484], n: [0, 0, 1], u: [1, 0, 0], w: 16, h: 16 };

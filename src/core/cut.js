@@ -41,26 +41,30 @@ export const depthOf = d => Math.max(d * 1.5, 5); // hole depth on each side
 const rod = (h, r, d, key) => { const c = MF.cylinder(h, r, r, 40, true); return key ? c.trimByPlane([-1, 0, 0], -(d * 0.28 + r - d / 2)) : c; };
 export const pegHole = (g, h) => rod(2 * g.depth + 1, g.d / 2 + GAP, g.d, g.key).translate([g.p[0], g.p[1], h]);
 export const pegName = g => g.d + (g.key ? 'D' : '');
+// Matter left around a connector: beside it at the cut, beside it further in, and beyond its end.
+const marginOf = d => d < 4 ? [1.2, 0.7, 0.8] : d < 6 ? [2, 1.5, 2] : [3, 2.5, 3];
+const inradius = cs => { const b = cs.bounds(); let lo = 0, hi = Math.min(b.max[0] - b.min[0], b.max[1] - b.min[1]) / 2; for (let i = 0; i < 9; i++) { const x = (lo + hi) / 2; if (cs.offset(-x, 'Round', 2, 24).isEmpty()) hi = x; else lo = x; } return lo; };
+/* Places connectors so that no hole ever shows. The artwork is sliced every millimetre over the whole depth of the hole, and a
+   connector may only stand where every slice is solid around it. Slices stay right when a surface overlaps itself, which volumes do not. */
 export function pegsFor(r, h, dia, avoid, comps = r.slice(h).decompose(), key = false) { // r: rotated piece, cut at z = h
-  const found = [];
+  const found = [], levels = new Map(), level = z => { const k = Math.round(z * 2) / 2; if (!levels.has(k)) { const e = h + k; levels.set(k, r.slice(e).add(r.slice(e + 0.3))); } return levels.get(k); }; // two close slices: a tiny gap between solids is not a hole
   for (const comp of comps) {
     let got = null;
     for (const d of [dia, 6, 4, 3, PIN].filter((x, i, l) => x <= dia && l.indexOf(x) === i)) {
-      const depth = depthOf(d), wall = d < 4 ? 1.2 : 2, ins = comp.offset(-(d / 2 + wall), 'Round', 2, 24);
-      if (ins.isEmpty()) continue;
-      let c = ins.toPolygons().flat();
-      const st = Math.max(1, Math.floor(c.length / 28)); c = c.filter((_, i) => i % st === 0);
-      const bb = ins.bounds(); c.push([(bb.min[0] + bb.max[0]) / 2, (bb.min[1] + bb.max[1]) / 2]);
-      c = c.filter(p => {
-        if (avoid(p, d)) return false;
-        return tidy(() => { const t = MF.cylinder(2 * depth + (d < 4 ? 2 : 3), d / 2 + wall * 0.6, d / 2 + wall * 0.6, 16, true).translate([p[0], p[1], h]);
-        return r.intersect(t).volume() > 0.985 * t.volume(); });
-      });
-      if (!c.length) continue;
-      let A = c[0], B = null, D = 0;
-      for (const p of c) for (const q of c) { const e = Math.hypot(p[0] - q[0], p[1] - q[1]); if (e > D) { D = e; A = p; B = q; } }
-      got = (B && D > 1.6 * d + 1 ? [A, B] : [c[c.length - 1]]).map(p => ({ p, d, depth }));
-      if (key && got.length === 1 && d > PIN) got[0].key = true;
+      const depth = depthOf(d), [side, deep, end] = marginOf(d); let room = comp.offset(-(d / 2 + side), 'Round', 2, 24);
+      for (let z = 1; z <= depth + end + 0.5 && !room.isEmpty(); z++) for (const k of [z, -z]) room = room.intersect(level(Math.sign(k) * Math.min(z, depth + end)).offset(-(d / 2 + deep), 'Round', 2, 24));
+      if (room.isEmpty() || room.area() < 1e-3) continue;
+      // Well inside first: two connectors far apart but away from the edges, closer to them only if there is no space otherwise.
+      const deepest = inradius(room), b = comp.bounds(), wide = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1]); let pair = null, one = null;
+      for (const f of [0.6, 0.35, 0.15, 0]) {
+        const inner = f ? room.offset(-deepest * f, 'Round', 2, 24) : room; if (inner.isEmpty()) continue;
+        let c = inner.toPolygons().flat(); const st = Math.max(1, Math.floor(c.length / 60)); c = c.filter((p, i) => i % st === 0 && !avoid(p, d)); if (!c.length) continue;
+        if (!one) { const m = [0, 1].map(k => c.reduce((a, p) => a + p[k] / c.length, 0)); one = c.reduce((a, p) => Math.hypot(p[0] - m[0], p[1] - m[1]) < Math.hypot(a[0] - m[0], a[1] - m[1]) ? p : a); } // a point of the allowed area, near its middle
+        let D = 0, P = null; for (const p of c) for (const q of c) { const e = Math.hypot(p[0] - q[0], p[1] - q[1]); if (e > D) { D = e; P = [p, q]; } }
+        if (D > 1.6 * d + 1 && (!pair || D > pair.D * 1.5)) pair = { D, P }; if (pair && pair.D > wide * 0.3) break;
+      }
+      if (!pair && (!one || avoid(one, d))) continue;
+      got = (pair ? pair.P : [one]).map(p => ({ p, d, depth })); if (key && got.length === 1 && d > PIN) got[0].key = true;
       break;
     }
     if (got) found.push(...got); else found.missing = (found.missing || 0) + 1;
@@ -91,7 +95,7 @@ export const cutAll = (m, cuts, dia, fits) => tidy(() => {
           return [0, 1, 2].some(o => o !== a && cuts[o].some(c => Math.abs(c - w[o]) < d / 2 + 3));
         };
         // Only the surroundings of the cut matter here: testing against the whole artwork would fill the memory.
-        const b2 = r.boundingBox(), D = depthOf(dia) + 4, near = r.intersect(MF.cube([b2.max[0] - b2.min[0] + 2, b2.max[1] - b2.min[1] + 2, 2 * D]).translate([b2.min[0] - 1, b2.min[1] - 1, at - D]));
+        const b2 = r.boundingBox(), D = depthOf(dia) + 5, near = r.intersect(MF.cube([b2.max[0] - b2.min[0] + 2, b2.max[1] - b2.min[1] + 2, 2 * D]).translate([b2.min[0] - 1, b2.min[1] - 1, at - D]));
         // Solids that touch count as one section, and a thin belt around a large section needs no connector of its own.
         let comps = near.slice(at).offset(0.25, 'Miter').offset(-0.25, 'Miter').decompose(); if (solids.length > 1) { const top = Math.max(...comps.map(c => c.area())); comps = comps.filter(c => c.area() > top * 0.03); }
         const pegs = pegsFor(near, at, dia, avoid, comps); weak += pegs.missing || 0;
