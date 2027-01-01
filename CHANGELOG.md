@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Fix the app restarting instead of creating the Bambu Studio file on detailed artworks: cutting now needs less than half the memory, and is faster
+- Very detailed artworks are lightened to 900,000 triangles instead of 1.5 million, which keeps memory free for the cuts
+- The folder where the file was saved is shown; if the file could not be created, the Printing step says so
+
 ## 1.4.0
 
 - Fix cuts that stopped working after several of them: the 3D engine kept a history that grew fivefold at every cut, until it ran out of memory
