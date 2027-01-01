@@ -1,9 +1,9 @@
 // Extremities (horns, ears, fingers): find them, choose the plane that detaches each one,
 // and separate only that part, with a connector in both sides.
-import { CS, MF, sizeOf, tidy } from './mesh.js';
+import { CS, MF, fresh, sizeOf, tidy } from './mesh.js';
 import { depthOf, pegHole, pegName, pegsFor } from './cut.js';
 
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const AX3 = [0, 1, 2], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], len = a => Math.hypot(...a);
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = len(a) || 1; return a.map(x => x / l); };
 
@@ -55,20 +55,35 @@ function fit(m, q, n, width, fast) {
 /* A cutting window: centre q, direction n (towards the detached side), upright u, width w and
    height h. Only material that crosses the window is cut; the rest of the artwork is untouched. */
 export function windowFrame(t) { const f = frame(t.q, t.n, t.u); return { u: f.u, v: f.v, back: f.back }; }
+const KERF = 0.02; // thickness removed by a cut: far below what a printer can show
+const thin = (shape, f) => MF.extrude(shape, KERF).translate([0, 0, -KERF / 2]).transform(f.back);
+const away = (m, t) => { const b = m.boundingBox(), r = Math.hypot(t.w, t.h) / 2 + 1; return t.q.some((x, i) => x + r < b.min[i] || x - r > b.max[i]); };
+/* Only the window itself cuts, not the endless plane it lies on: a limb may curl back across
+   that plane, and a neighbour may brush the window, without blocking the cut. */
 function split(m, t) {
-  const f = frame(t.q, t.n, t.u), [up, lo] = m.splitByPlane(t.n, dot(t.n, t.q)), comps = up.decompose().filter(c => c.volume() > 0), taken = [], others = []; let partial = false;
-  for (const c of comps) {
-    const s = c.transform(f.into).slice(0.02); if (s.area() < 0.05) { others.push(c); continue; }
-    const b = s.bounds(), e = 0.05, inX = b.min[0] >= -t.w / 2 - e && b.max[0] <= t.w / 2 + e, inY = b.min[1] >= -t.h / 2 - e && b.max[1] <= t.h / 2 + e;
-    if (inX && inY) { if (c.volume() >= 1) taken.push(c); else others.push(c); continue; }
-    others.push(c); if (s.intersect(CS.square([t.w, t.h], true)).area() > 0.5) partial = true;
-  }
-  return { f, lo, taken, others, partial };
+  const f = frame(t.q, t.n, t.u), none = partial => ({ f, lo: m, taken: [], others: [], partial }); if (away(m, t)) return none(false);
+  const win = CS.square([t.w, t.h], true), face = (turned, z) => turned.slice(z).intersect(win), hit = face(m.transform(f.into), 0); if (hit.area() < 0.05) return none(false);
+  const sort = knife => {
+    const taken = [], others = []; let tied = false;
+    for (const c of m.subtract(thin(knife, f)).decompose()) {
+      const turned = !away(c, t) && c.volume() >= 1 && c.transform(f.into), up = turned && face(turned, KERF / 2 + 0.005);
+      if (!up || up.area() < 0.05) others.push(c);
+      else if (face(turned, -KERF / 2 - 0.005).area() < 0.05) taken.push({ c, up });
+      else { others.push(c); tied = true; }
+    }
+    return { taken, others, tied };
+  };
+  let r = sort(win);
+  // Nothing came off: either the window is too small, or the part is held somewhere else.
+  if (!r.taken.length) { const e = hit.bounds(), g = 0.05; return none(e.min[0] > g - t.w / 2 && e.max[0] < t.w / 2 - g && e.min[1] > g - t.h / 2 && e.max[1] < t.h / 2 - g ? 'held' : 'partial'); }
+  // Something else was nicked by the window: cut again along the detached sections only.
+  if (r.tied) { r = sort(CS.union(r.taken.map(x => x.up)).offset(0.25, 'Round', 2, 12).intersect(win)); if (!r.taken.length) return none('held'); }
+  return { f, lo: null, taken: r.taken.map(x => x.c), others: r.others, partial: false, win };
 }
 const measure = s => { let length = 0, volume = 0; for (const c of s.taken) { length = Math.max(length, c.transform(s.f.into).boundingBox().max[2]); volume += c.volume(); } return { length, volume }; };
 
-// What a window does: 'ok' with what it detaches, 'partial' when it is too small or badly placed, 'empty' when it touches nothing.
-export const inspect = (m, t) => tidy(() => { const s = split(m, t), r = measure(s); return { state: s.partial ? 'partial' : s.taken.length ? 'ok' : 'empty', ...r, pieces: s.partial ? [] : s.taken }; });
+// What a window does: 'ok' with what it detaches, 'partial' when it is too small, 'held' when the part is attached elsewhere too, 'empty' when it touches nothing.
+export const inspect = (m, t) => tidy(() => { const s = split(m, t), r = measure(s); return { state: s.partial || (s.taken.length ? 'ok' : 'empty'), ...r, pieces: s.partial ? [] : s.taken }; });
 
 // Best window around a point inside a limb, or null when nothing separates cleanly there.
 // `near` = { ball: { c, r }, max }: m is only the part of the artwork inside that ball; a piece that reaches its edge is not detached.
@@ -104,20 +119,63 @@ export const toBase = (m, tip, size, near = null) => tidy(() => {
 });
 
 // Applies a window, or returns m unchanged with the reason in `state`. dia = 0: no connector. `flat` is the piece laid on its cut face, ready to print.
-export const detach = (m, t, dia = 0, cuts = [[], [], []]) => tidy(() => {
-  const s = split(m, t); if (s.partial || !s.taken.length) return { state: s.partial ? 'partial' : 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
-  let rest = s.others.length ? MF.union([s.lo, ...s.others]) : s.lo; const { f } = s, dowels = {}; let weak = 0;
+export const detach = (m, t, dia = 0, cuts = [[], [], []], wins = []) => tidy(() => {
+  const s = split(m, t); if (s.partial || !s.taken.length) return { state: s.partial || 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
+  let rest = s.others; const { f } = s, dowels = {}; let weak = 0; if (!rest.length) return { state: 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
   const pieces = s.taken.map(piece => {
     if (dia) {
-      const at = piece.transform(f.into).slice(0.02).decompose(), whole = crop(m, t.q, Math.hypot(t.w, t.h) / 2 + 20).transform(f.into);
-      const avoid = (p, d) => { const w = f.world(p), r = depthOf(d) + 1; return cuts.some((l, a) => l.some(c => Math.abs(c - w[a]) < r)); };
+      const at = piece.transform(f.into).slice(0.02).intersect(s.win).decompose(), whole = crop(m, t.q, Math.hypot(t.w, t.h) / 2 + 20).transform(f.into);
+      const avoid = (p, d) => { const w = f.world(p), r = depthOf(d) + 1, e = d / 2 + 1; return cuts.some((l, a) => l.some(c => Math.abs(c - w[a]) < r)) || wins.some(o => { // the rod must not run through another window
+        if (o === t) return false; const g = frame(o.q, o.n, o.u), A = [-1, 1].map(k => { const v = sub(add(w, t.n, k * depthOf(d)), o.q); return [dot(v, g.u), dot(v, g.v), dot(v, o.n)]; });
+        for (let i = 0; i <= 12; i++) { const c = AX3.map(x => A[0][x] + (A[1][x] - A[0][x]) * i / 12); if (Math.abs(c[2]) < e && Math.abs(c[0]) < o.w / 2 + e && Math.abs(c[1]) < o.h / 2 + e) return true; } return false;
+      }); };
       const pegs = pegsFor(whole, 0, dia, avoid, at, at.length === 1); weak += pegs.missing || 0;
-      for (const g of pegs) { const h = pegHole(g, 0).transform(f.back); rest = rest.subtract(h); piece = piece.subtract(h); dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1; }
+      if (pegs.length) { const h = MF.union(pegs.map(g => pegHole(g, 0))).transform(f.back); rest = rest.map(c => away(c, t) ? c : c.subtract(h)); piece = piece.subtract(h); }
+      for (const g of pegs) { dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1; }
     }
-    return { piece, flat: piece.transform(f.into) };
+    return { piece: fresh(piece), into: f.into };
   });
-  return { state: 'ok', length: measure(s).length, rest, pieces, dowels, weak };
+  return { state: 'ok', length: measure(s).length, rest: fresh(...rest), pieces, dowels, weak };
 });
+// Every window at once, without connectors. Windows that do not cut cleanly are listed in `left`, to be looked at one by one.
+const together = (m, wins, trim = []) => tidy(() => {
+  const near = wins.filter(t => !away(m, t)), frames = near.map(t => frame(t.q, t.n, t.u)); if (near.length < 2) return null;
+  const comps = m.subtract(MF.union(near.map((t, i) => thin(trim[wins.indexOf(t)] || CS.square([t.w, t.h], true), frames[i])))).decompose().map(c => ({ c, up: -1, size: c.volume() })), left = [], clean = [], cutAgain = [];
+  near.forEach((t, i) => {
+    const win = trim[wins.indexOf(t)] || CS.square([t.w, t.h], true), taken = [], faces = []; let tied = false, length = 0;
+    for (const x of comps) {
+      if (x.size < 1 || away(x.c, t)) continue; const turned = x.c.transform(frames[i].into), on = z => { const s = turned.slice(z).intersect(win); return s.area() >= 0.05 && s; }, up = on(KERF / 2 + 0.005);
+      if (up && on(-KERF / 2 - 0.005)) tied = true; else if (up) { taken.push(x); faces.push(up); length = Math.max(length, turned.boundingBox().max[2]); }
+    }
+    if (tied && taken.length && !trim.length) cutAgain[wins.indexOf(t)] = CS.union(faces).offset(0.25, 'Round', 2, 12).intersect(win);
+    if (tied || !taken.length || taken.some(x => x.up >= 0)) left.push(t); else { for (const x of taken) x.up = i; clean.push({ t, length }); }
+  });
+  if (cutAgain.length) return together(m, wins, cutAgain); // a window nicked its neighbour: cut along the detached sections only
+  if (left.length) return { left, clean: clean.map(x => x.t) };
+  const rest = comps.filter(x => x.up < 0); if (!rest.length) return null;
+  return { left, bodies: [{ m: fresh(...rest.map(x => x.c)) }, ...comps.filter(x => x.up >= 0).map(x => ({ m: fresh(x.c), into: frames[x.up].into, n: near[x.up].n, q: near[x.up].q }))], report: wins.map(t => { const c = clean.find(x => x.t === t); return c ? { state: 'ok', length: c.length } : { state: 'empty', length: 0 }; }) };
+});
+/* Applies a list of windows. `bodies` is [{ m, into, n }], the artwork first; every window may cut
+   any body, pieces detached by another window included, so the order does not matter. */
+export const detachAll = (bodies, wins, { dia = 0, cuts, all = wins } = {}) => tidy(() => {
+  const dowels = {}, report = []; let weak = 0; bodies = [...bodies];
+  if (!dia && bodies.length === 1 && wins.length > 1) {
+    const a = together(bodies[0].m, wins); if (a && a.bodies) return { bodies: a.bodies, dowels, weak, report: a.report };
+    if (a && a.clean.length > 1) { const b = detachAll(bodies, a.clean), c = detachAll(b.bodies, a.left); return { bodies: c.bodies, dowels, weak, report: wins.map(t => a.clean.includes(t) ? b.report[a.clean.indexOf(t)] : c.report[a.left.indexOf(t)]) }; }
+  }
+  for (const t of wins) {
+    const found = []; let state = 'empty', length = 0;
+    bodies = bodies.map(b => {
+      const d = detach(b.m, t, dia, cuts, all); if (state === 'empty') state = d.state; if (d.state !== 'ok') return b;
+      state = 'ok'; length = Math.max(length, d.length); weak += d.weak; for (const [k, n] of Object.entries(d.dowels)) dowels[k] = (dowels[k] || 0) + n;
+      found.push(...d.pieces.map(p => ({ m: p.piece, into: p.into, n: t.n, q: t.q }))); return { ...b, m: d.rest };
+    });
+    bodies.push(...found); report.push({ state, length });
+  }
+  return { bodies, dowels, weak, report };
+});
+// A detached piece laid on its cut face, or null when it curls below that face.
+export const layFlat = b => tidy(() => { if (!b.into) return null; const m = b.m.transform(b.into); return m.boundingBox().min[2] < -0.5 ? null : m; });
 
 /* Search: walk the surface away from the middle of the body. Every far end that stands
    out from its surroundings is an extremity; its base is where it starts to flare. */
@@ -171,14 +229,19 @@ export const findTips = whole => tidy(() => {
     const ball = { c: P[p], r: Math.min(size * 0.45, L * 1.5 + size * 0.1) }, near = { ball, max: total * 0.12 }; let local = null;
     // From the tip inwards: the outermost limb wins, so a spike on a head is found rather than the whole head.
     const near8 = starts.length > 10 ? [...starts.slice(0, 6), ...starts.slice(6).filter((_, i, l) => i % Math.ceil(l.length / 5) === 0)] : starts;
+    const nested = [];
     for (const i of near8) {
+      if (nested.length && rings[i].l < nested.at(-1).length * 1.3) continue; // still inside the last limb found
       const a = rings[i], back = i ? rings[Math.max(0, i - 2)].c : P[p];
       local ||= crop(m, ball.c, ball.r); let tip = windowAt(local, a.c, Math.max(2 * a.r, cell), unit(sub(back, a.c)), 0, near); if (!tip) continue;
       tip = toBase(local, tip, size, near);
       if (tip.width < 3 || tip.width > size * 0.12 || tip.length < tip.width * 0.75 || tip.length < 6) continue;
       if (tip.n[2] < -0.5 && P[p][2] < b.min[2] + size * 0.03) break; // a foot the artwork stands on
-      if (!found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 3)) found.push({ ...tip, w: tip.w + 2 * slack, h: tip.h + 2 * slack }); break;
+      nested.push(tip);
     }
+    // A flame, then the arm that carries it: keep the outermost limb, and the largest slender one behind it.
+    const slim = t => t.length / t.width, big = nested.slice(1).filter(t => slim(t) >= 3.2 && t.volume > 3 * nested[0].volume).at(-1);
+    for (const tip of [nested[0], big]) if (tip && !found.some(f => len(sub(f.q, tip.q)) < (f.width + tip.width) / 3)) found.push({ ...tip, w: tip.w + 2 * slack, h: tip.h + 2 * slack });
     if (found.length >= 24) break;
   }
   return found.filter(f => f.volume < total * 0.12).sort((x, y) => x.volume - y.volume);
