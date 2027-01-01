@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.4
+
+- Connectors stand on both sides of the middle of each section, instead of drifting into a fold or an arm
+
 ## 1.4.3
 
 - Connectors no longer come out of the sculpture: each one is checked over its whole depth, with 2 to 3 mm of matter around it (less on very thin parts)
