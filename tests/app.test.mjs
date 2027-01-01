@@ -42,7 +42,7 @@ test('full path from artwork to .3mf', { timeout: 120000 }, async () => {
     assert.ok(n > 100, 'the 3D view is empty');
     await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, file);
     await tab('out'); await p.click('#export'); await p.waitForSelector('#openfile', { state: 'visible' }); await p.waitForTimeout(1500);
-    assert.ok(existsSync(file) && statSync(file).size > 50000); assert.deepEqual(errors, []);
+    assert.ok(existsSync(file) && statSync(file).size > 50000); assert.ok((await p.textContent('#outmsg')).includes(dir), 'the folder is shown'); assert.deepEqual(errors, []);
     // Closed and reopened, the work is still there.
     await app.close(); app = await start(); const q = await app.firstWindow(); await q.waitForSelector('#pieces li', { state: 'attached', timeout: 60000 }); assert.equal(await q.inputValue('#s-walls'), '4'); assert.equal(await q.locator('#wins .win').count(), found);
     // The 3D engine dies during a cut: the app restarts by itself, and cutting works again.

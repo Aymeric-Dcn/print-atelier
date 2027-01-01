@@ -23,7 +23,7 @@ ipcMain.handle('save', async (_e, name, data) => {
   const file = r.filePath.toLowerCase().endsWith('.' + ext) ? r.filePath : `${r.filePath}.${ext}`;
   await writeFile(file, Buffer.from(data));
   if (ext === '3mf') saved = file;
-  return true;
+  return file;
 });
 // Opens only the file the user has just saved, with the app associated with .3mf.
 ipcMain.handle('open-saved', async () => !!saved && (await shell.openPath(saved)) === '');

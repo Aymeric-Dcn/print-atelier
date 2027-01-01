@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MF, free, initCore, sizeOf, tidy } from './core/mesh.js';
 import { PIN, cutAll, depthOf, dowelMesh, planCuts, usable } from './core/cut.js';
 import { detachAll, findTips, inspect, layFlat, toBase, windowAt, windowFrame } from './core/tips.js';
+import { LIMIT } from './core/stream.js';
 import { analyse } from './core/analyse.js';
 import { FILAMENTS, LAYERS, LIM, PATTERNS, SEAMS, STYLES, SUPPORTS, nearestLayer, parseAI, recommend, sanitize } from './core/settings.js';
 import { pack } from './core/pack.js';
@@ -121,11 +122,13 @@ const work = (key, fn) => new Promise(r => { $('busytext').textContent = t(key);
 // Out of memory, the 3D engine stops for good and every later cut would fail: start it again with the saved work.
 const dead = e => e instanceof WebAssembly.RuntimeError || /abort|out of memory|memory access|allocation failed/i.test(e && e.message);
 async function revive() {
-  const last = +sessionStorage.getItem('revived') || 0; if (!hist[pos] || keptId !== hist[pos].id || Date.now() - last < 60e3) return say(tab === 'cut' ? 'cuterr' : 'loadmsg', () => t('eMemory'), true);
-  try { await tx('readwrite', o => o.put(JSON.stringify({ ...state(), cut: false }), 'state')); sessionStorage.setItem('revived', Date.now()); sessionStorage.setItem('say', '1'); location.reload(); await new Promise(() => {}); } catch (e) { console.error(e); }
+  const last = +sessionStorage.getItem('revived') || 0; if (!hist[pos] || keptId !== hist[pos].id || Date.now() - last < 60e3) return say({ cut: 'cuterr', out: 'outmsg' }[tab] || 'loadmsg', () => t('eMemory'), true);
+  try { await tx('readwrite', o => o.put(JSON.stringify({ ...state(), cut: false }), 'state')); sessionStorage.setItem('revived', Date.now()); sessionStorage.setItem('say', tab); location.reload(); await new Promise(() => {}); } catch (e) { console.error(e); }
 }
+// Lets go of the preview's copies of the artwork; they are made again at the next change.
+const spare = () => { if (!S.others) return; const keep = new Set([S.solid, S.body, ...S.off]); free(...new Set(S.others.bodies.map(b => b.m).filter(m => !keep.has(m)))); S.others = null; };
 async function cut() {
-  say('cuterr'); const r = await work('wCut', () => tidy(() => {
+  say('cuterr'); spare(); const r = await work('wCut', () => tidy(() => {
     // The same windows again, this time with connectors.
     const dia = +$('dowel').value, d = detachAll([{ m: S.solid }], S.wins, { dia, cuts: S.cuts }), U = usable(P()), r = cutAll(d.bodies[0].m, S.cuts, dia), big = m => sizeOf(m).some((v, i) => v > U[i]);
     for (const [k, n] of Object.entries(d.dowels)) r.dowels[k] = (r.dowels[k] || 0) + n;
@@ -136,7 +139,7 @@ async function cut() {
     }
     r.weak += d.weak; r.skipped = d.report.filter(x => x.state !== 'ok').length; return r;
   }));
-  if (r.error) { say('cuterr', () => t('eCut'), true); return false; }
+  if (r.error) { if (!dead(r.error)) say('cuterr', () => t('eCut'), true); if (tab === 'out') say('outmsg', () => t(dead(r.error) ? 'eMemory' : 'eCut'), true); return false; }
   S.res = r; S.lit = -1; show(); showPieces(); refresh(); recentre(); return true;
 }
 // A piece chosen in the list, or on the artwork, stands out from the others.
@@ -410,8 +413,10 @@ async function resume() {
   if (store('opening')) { store('opening', ''); return false; } // the last attempt never finished: start fresh
   try {
     const json = await tx('readonly', o => o.get('state')), g = json && await tx('readonly', o => o.get('mesh')); if (!g) return false;
-    store('opening', '1'); const m = new MF(new MF._Mesh({ numProp: 3, vertProperties: g.V, triVerts: g.T })); if (m.isEmpty()) throw new Error('empty');
-    await restore(m, JSON.parse(json)); const sick = sessionStorage.getItem('say'); sessionStorage.removeItem('say'); say('loadmsg', () => t(sick ? 'memory' : 'resumed')); if (sick) go('cut'), say('winmsg', () => t('memory')); return true;
+    store('opening', '1'); let { V, T } = g;
+    if (T.length / 3 > LIMIT * 1.1) { const soup = new Float32Array(T.length * 3); T.forEach((v, i) => { for (let k = 0; k < 3; k++) soup[i * 3 + k] = V[v * 3 + k]; }); ({ V, T } = await inWorker({ soup })); } // kept by an older, heavier version
+    const m = new MF(new MF._Mesh({ numProp: 3, vertProperties: V, triVerts: T })); if (m.isEmpty()) throw new Error('empty');
+    await restore(m, JSON.parse(json)); const sick = sessionStorage.getItem('say'); sessionStorage.removeItem('say'); say('loadmsg', () => t(sick ? 'memory' : 'resumed')); if (sick) { const out = sick === 'out'; go(out ? 'out' : 'cut'); say(out ? 'outmsg' : 'winmsg', () => t(out ? 'memoryOut' : 'memory')); } return true;
   } catch (e) { console.warn('Work not resumed:', e && e.message); return false; } finally { store('opening', ''); }
 }
 
@@ -449,11 +454,11 @@ $('export').onclick = async () => {
   $('openfile').hidden = true;
   if (!S.res && (S.cuts.flat().length || S.off.length) && !await cut()) return;
   const U = usable(P()); if (parts().some(m => sizeOf(m).some((v, i) => v > U[i] + 0.05))) return say('outmsg', () => t('eBig'), true);
-  const r = await work('wFile', () => tidy(project)); if (r.error) return say('outmsg', () => t('eFile'), true);
+  const r = await work('wFile', () => tidy(project)); if (r.error) return say('outmsg', () => t(dead(r.error) ? 'eMemory' : 'eFile'), true);
   if (r.n > 36) return say('outmsg', () => t('ePlates', r.n), true);
   const fn = fileName() + '.3mf';
-  try { if (!await save(fn, r.data)) return say('outmsg', () => t('saveNo')); } catch (e) { console.error(e); return say('outmsg', () => t('saveBad'), true); }
-  say('outmsg', () => t('ready', fn, r.n)); $('openfile').hidden = !window.desktop;
+  let where; try { where = await save(fn, r.data); if (!where) return say('outmsg', () => t('saveNo')); } catch (e) { console.error(e); return say('outmsg', () => t('saveBad'), true); }
+  say('outmsg', () => t('ready', typeof where === 'string' ? where.split(/[\\/]/).pop() : fn, r.n) + (typeof where === 'string' ? ' ' + t('savedIn', where.replace(/[\\/][^\\/]*$/, '')) : '')); $('openfile').hidden = !window.desktop;
 };
 $('openfile').onclick = async () => { if (!await window.desktop.openSaved()) say('outmsg', () => t('openBad'), true); };
 
