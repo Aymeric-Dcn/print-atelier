@@ -18,13 +18,17 @@ test('full path from artwork to .3mf', { timeout: 120000 }, async () => {
     assert.match(await p.textContent('#version'), /Print Atelier \d+\.\d+\.\d+/); assert.equal(await p.isVisible('#checkupdate'), false); // only installed copies update
     const ready = async () => { await p.waitForTimeout(200); await p.waitForSelector('#busy', { state: 'hidden' }); await p.waitForTimeout(200); }, tab = k => p.click(`[data-tab=${k}]`), wins = () => p.locator('#wins .win').count();
     await tab('cut'); await p.click('#findtips'); await p.waitForSelector('#wins .win'); await ready(); const found = await wins(); await p.click('#wins .win button'); assert.ok(await p.isVisible('#wintools'));
-    await p.fill('#w-0-w', '0.5'); await p.press('#w-0-w', 'Tab'); await p.waitForSelector('.win.bad'); // too small a window detaches nothing
-    await p.click('#winfit'); await p.waitForSelector('.win.bad', { state: 'detached' }); await ready();
+    await p.fill('#win-w', '0.3'); await p.press('#win-w', 'Tab'); await p.waitForSelector('.win.bad'); // too small a window detaches nothing
+    await p.click('[data-act=repair]'); await p.waitForSelector('.win.bad', { state: 'detached' }); await ready();
     await p.click('#windel'); await ready(); assert.equal(await wins(), found - 1); await p.click('#undo'); await ready(); assert.equal(await wins(), found);
     await p.click('#redo'); await ready(); assert.equal(await wins(), found - 1); await p.keyboard.press('Control+z'); await ready(); assert.equal(await wins(), found);
     await tab('art'); await p.fill('#height', '40'); await p.press('#height', 'Tab'); await ready(); assert.equal(await wins(), found, 'a new height keeps the extremities');
     await p.click('#undo'); await ready(); assert.equal(await p.inputValue('#height'), '55');
-    await tab('cut'); await p.click('#docut'); await p.waitForSelector('#pieces li'); assert.match(await p.textContent('#pieces'), /extremity/);
+    await tab('cut'); await p.click('#docut'); await p.waitForSelector('#pieces li'); assert.match(await p.textContent('#pieces'), /detached/);
+    await p.click('#pieces li'); assert.equal(await p.locator('#pieces li.on').count(), 1);
+    // Cutting is never a dead end: change the cuts and cut again, several times.
+    for (let i = 0; i < 3; i++) { await ready(); await p.click('#docut'); await p.waitForSelector('#cutedit', { state: 'visible' }); await p.click('#addcut'); assert.ok(await p.isEnabled('#findtips')); await p.click('#docut'); await p.waitForSelector('#cutres', { state: 'visible' }); }
+    assert.equal(await p.isVisible('#cuterr'), false);
     await tab('set'); await p.fill('#aitext', '{"layer_mm":0.16,"walls":4}'); await p.click('#applyai'); assert.match(await p.textContent('#aimsg'), /2 settings applied/);
     await p.click('[data-lang=fr]'); assert.match(await p.textContent('#pieces'), /Morceau 1/); assert.match(await p.textContent('#aimsg'), /2 réglages appliqués/); assert.equal(await p.inputValue('#s-walls'), '4');
     if (process.env.SHOT) { await p.click('[data-lang=en]'); await tab('cut'); await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(2500); await p.screenshot({ path: process.env.SHOT }); }
