@@ -1,6 +1,6 @@
 // Extremities (horns, ears, fingers): find them, choose the plane that detaches each one,
 // and separate only that part, with a connector in both sides.
-import { CS, MF, fresh, sizeOf, tidy } from './mesh.js';
+import { CS, MF, free, fresh, sizeOf, tidy } from './mesh.js';
 import { depthOf, pegHole, pegName, pegsFor } from './cut.js';
 
 const AX3 = [0, 1, 2], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -58,26 +58,28 @@ export function windowFrame(t) { const f = frame(t.q, t.n, t.u); return { u: f.u
 const KERF = 0.02; // thickness removed by a cut: far below what a printer can show
 const thin = (shape, f) => MF.extrude(shape, KERF).translate([0, 0, -KERF / 2]).transform(f.back);
 const away = (m, t) => { const b = m.boundingBox(), r = Math.hypot(t.w, t.h) / 2 + 1; return t.q.some((x, i) => x + r < b.min[i] || x - r > b.max[i]); };
+// The surroundings of a window, seen from it. Turning the whole artwork each time would fill the memory.
+const around = (m, t, f) => tidy(() => m.intersect(MF.cube([t.w + 2, t.h + 2, 2], true).transform(f.back)).transform(f.into));
 /* Only the window itself cuts, not the endless plane it lies on: a limb may curl back across
    that plane, and a neighbour may brush the window, without blocking the cut. */
 function split(m, t) {
   const f = frame(t.q, t.n, t.u), none = partial => ({ f, lo: m, taken: [], others: [], partial }); if (away(m, t)) return none(false);
-  const win = CS.square([t.w, t.h], true), face = (turned, z) => turned.slice(z).intersect(win), hit = face(m.transform(f.into), 0); if (hit.area() < 0.05) return none(false);
-  const sort = knife => {
+  const win = CS.square([t.w, t.h], true), face = (turned, z) => turned.slice(z).intersect(win), hit = face(around(m, t, f), 0); if (hit.area() < 0.05) return none(false);
+  const sort = knife => tidy(() => {
     const taken = [], others = []; let tied = false;
     for (const c of m.subtract(thin(knife, f)).decompose()) {
-      const turned = !away(c, t) && c.volume() >= 1 && c.transform(f.into), up = turned && face(turned, KERF / 2 + 0.005);
+      const turned = !away(c, t) && c.volume() >= 1 && around(c, t, f), up = turned && face(turned, KERF / 2 + 0.005);
       if (!up || up.area() < 0.05) others.push(c);
       else if (face(turned, -KERF / 2 - 0.005).area() < 0.05) taken.push({ c, up });
       else { others.push(c); tied = true; }
     }
     return { taken, others, tied };
-  };
+  });
   let r = sort(win);
   // Nothing came off: either the window is too small, or the part is held somewhere else.
   if (!r.taken.length) { const e = hit.bounds(), g = 0.05; return none(e.min[0] > g - t.w / 2 && e.max[0] < t.w / 2 - g && e.min[1] > g - t.h / 2 && e.max[1] < t.h / 2 - g ? 'held' : 'partial'); }
   // Something else was nicked by the window: cut again along the detached sections only.
-  if (r.tied) { r = sort(CS.union(r.taken.map(x => x.up)).offset(0.25, 'Round', 2, 12).intersect(win)); if (!r.taken.length) return none('held'); }
+  if (r.tied) { const knife = CS.union(r.taken.map(x => x.up)).offset(0.25, 'Round', 2, 12).intersect(win); free(r); r = sort(knife); if (!r.taken.length) return none('held'); }
   return { f, lo: null, taken: r.taken.map(x => x.c), others: r.others, partial: false, win };
 }
 const measure = s => { let length = 0, volume = 0; for (const c of s.taken) { length = Math.max(length, c.transform(s.f.into).boundingBox().max[2]); volume += c.volume(); } return { length, volume }; };
@@ -118,55 +120,65 @@ export const toBase = (m, tip, size, near = null) => tidy(() => {
   return path.at(-1);
 });
 
+// Connectors between a detached piece and the body `m` it comes from: the holes to drill in both, and their names.
+function connect(m, piece, t, f, win, dia, cuts = [[], [], []], wins = []) {
+  const at = around(piece, t, f).slice(0.02).intersect(win).decompose(), whole = crop(m, t.q, Math.hypot(t.w, t.h) / 2 + 20).transform(f.into);
+  const avoid = (p, d) => { const w = f.world(p), r = depthOf(d) + 1, e = d / 2 + 1; return cuts.some((l, a) => l.some(c => Math.abs(c - w[a]) < r)) || wins.some(o => { // the rod must not run through another window
+      if (o === t) return false; const g = frame(o.q, o.n, o.u), A = [-1, 1].map(k => { const v = sub(add(w, t.n, k * depthOf(d)), o.q); return [dot(v, g.u), dot(v, g.v), dot(v, o.n)]; });
+      for (let i = 0; i <= 12; i++) { const c = AX3.map(x => A[0][x] + (A[1][x] - A[0][x]) * i / 12); if (Math.abs(c[2]) < e && Math.abs(c[0]) < o.w / 2 + e && Math.abs(c[1]) < o.h / 2 + e) return true; } return false;
+    }); };
+  const pegs = pegsFor(whole, 0, dia, avoid, at, at.length === 1);
+  return { holes: pegs.length ? MF.union(pegs.map(g => pegHole(g, 0))).transform(f.back) : null, names: pegs.map(pegName), weak: pegs.missing || 0 };
+}
 // Applies a window, or returns m unchanged with the reason in `state`. dia = 0: no connector. `flat` is the piece laid on its cut face, ready to print.
 export const detach = (m, t, dia = 0, cuts = [[], [], []], wins = []) => tidy(() => {
   const s = split(m, t); if (s.partial || !s.taken.length) return { state: s.partial || 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
   let rest = s.others; const { f } = s, dowels = {}; let weak = 0; if (!rest.length) return { state: 'empty', rest: m, pieces: [], dowels: {}, weak: 0, length: 0 };
   const pieces = s.taken.map(piece => {
-    if (dia) {
-      const at = piece.transform(f.into).slice(0.02).intersect(s.win).decompose(), whole = crop(m, t.q, Math.hypot(t.w, t.h) / 2 + 20).transform(f.into);
-      const avoid = (p, d) => { const w = f.world(p), r = depthOf(d) + 1, e = d / 2 + 1; return cuts.some((l, a) => l.some(c => Math.abs(c - w[a]) < r)) || wins.some(o => { // the rod must not run through another window
-        if (o === t) return false; const g = frame(o.q, o.n, o.u), A = [-1, 1].map(k => { const v = sub(add(w, t.n, k * depthOf(d)), o.q); return [dot(v, g.u), dot(v, g.v), dot(v, o.n)]; });
-        for (let i = 0; i <= 12; i++) { const c = AX3.map(x => A[0][x] + (A[1][x] - A[0][x]) * i / 12); if (Math.abs(c[2]) < e && Math.abs(c[0]) < o.w / 2 + e && Math.abs(c[1]) < o.h / 2 + e) return true; } return false;
-      }); };
-      const pegs = pegsFor(whole, 0, dia, avoid, at, at.length === 1); weak += pegs.missing || 0;
-      if (pegs.length) { const h = MF.union(pegs.map(g => pegHole(g, 0))).transform(f.back); rest = rest.map(c => away(c, t) ? c : c.subtract(h)); piece = piece.subtract(h); }
-      for (const g of pegs) { dowels[pegName(g)] = (dowels[pegName(g)] || 0) + 1; }
-    }
-    return { piece: fresh(piece), into: f.into };
+    const g = dia && connect(m, piece, t, f, s.win, dia, cuts, wins); if (!g) return { piece: fresh(piece), into: f.into }; weak += g.weak;
+    for (const k of g.names) dowels[k] = (dowels[k] || 0) + 1; if (!g.holes) return { piece: fresh(piece), into: f.into };
+    rest = rest.map(c => away(c, t) ? c : c.subtract(g.holes)); return { piece: fresh(piece.subtract(g.holes)), into: f.into };
   });
   return { state: 'ok', length: measure(s).length, rest: fresh(...rest), pieces, dowels, weak };
 });
 // Every window at once, without connectors. Windows that do not cut cleanly are listed in `left`, to be looked at one by one.
-const together = (m, wins, trim = []) => tidy(() => {
+const pass = (m, wins, trim = []) => tidy(() => {
   const near = wins.filter(t => !away(m, t)), frames = near.map(t => frame(t.q, t.n, t.u)); if (near.length < 2) return null;
   const comps = m.subtract(MF.union(near.map((t, i) => thin(trim[wins.indexOf(t)] || CS.square([t.w, t.h], true), frames[i])))).decompose().map(c => ({ c, up: -1, size: c.volume() })), left = [], clean = [], cutAgain = [];
   near.forEach((t, i) => {
     const win = trim[wins.indexOf(t)] || CS.square([t.w, t.h], true), taken = [], faces = []; let tied = false, length = 0;
     for (const x of comps) {
-      if (x.size < 1 || away(x.c, t)) continue; const turned = x.c.transform(frames[i].into), on = z => { const s = turned.slice(z).intersect(win); return s.area() >= 0.05 && s; }, up = on(KERF / 2 + 0.005);
-      if (up && on(-KERF / 2 - 0.005)) tied = true; else if (up) { taken.push(x); faces.push(up); length = Math.max(length, turned.boundingBox().max[2]); }
+      if (x.size < 1 || away(x.c, t)) continue; const turned = around(x.c, t, frames[i]), on = z => { const s = turned.slice(z).intersect(win); return s.area() >= 0.05 && s; }, up = on(KERF / 2 + 0.005);
+      if (up && on(-KERF / 2 - 0.005)) tied = true; else if (up) { taken.push(x); faces.push(up); length = Math.max(length, x.c.transform(frames[i].into).boundingBox().max[2]); }
     }
     if (tied && taken.length && !trim.length) cutAgain[wins.indexOf(t)] = CS.union(faces).offset(0.25, 'Round', 2, 12).intersect(win);
     if (tied || !taken.length || taken.some(x => x.up >= 0)) left.push(t); else { for (const x of taken) x.up = i; clean.push({ t, length }); }
   });
-  if (cutAgain.length) return together(m, wins, cutAgain); // a window nicked its neighbour: cut along the detached sections only
+  if (cutAgain.length) return { cutAgain }; // a window nicked its neighbour: cut along the detached sections only
   if (left.length) return { left, clean: clean.map(x => x.t) };
   const rest = comps.filter(x => x.up < 0); if (!rest.length) return null;
-  return { left, bodies: [{ m: fresh(...rest.map(x => x.c)) }, ...comps.filter(x => x.up >= 0).map(x => ({ m: fresh(x.c), into: frames[x.up].into, n: near[x.up].n, q: near[x.up].q }))], report: wins.map(t => { const c = clean.find(x => x.t === t); return c ? { state: 'ok', length: c.length } : { state: 'empty', length: 0 }; }) };
+  return { left, bodies: [{ m: fresh(...rest.map(x => x.c)) }, ...comps.filter(x => x.up >= 0).map(x => ({ m: fresh(x.c), into: frames[x.up].into, n: near[x.up].n, q: near[x.up].q, win: near[x.up] }))], report: wins.map(t => { const c = clean.find(x => x.t === t); return c ? { state: 'ok', length: c.length } : { state: 'empty', length: 0 }; }) };
 });
+// The first pass is freed before the second one starts: together they would not fit in memory on a heavy artwork.
+const together = (m, wins) => { const a = pass(m, wins); return a && a.cutAgain ? tidy(() => pass(m, wins, a.cutAgain)) : a; };
 /* Applies a list of windows. `bodies` is [{ m, into, n }], the artwork first; every window may cut
    any body, pieces detached by another window included, so the order does not matter. */
 export const detachAll = (bodies, wins, { dia = 0, cuts, all = wins } = {}) => tidy(() => {
-  const dowels = {}, report = []; let weak = 0; bodies = [...bodies];
-  if (!dia && bodies.length === 1 && wins.length > 1) {
-    const a = together(bodies[0].m, wins); if (a && a.bodies) return { bodies: a.bodies, dowels, weak, report: a.report };
-    if (a && a.clean.length > 1) { const b = detachAll(bodies, a.clean), c = detachAll(b.bodies, a.left); return { bodies: c.bodies, dowels, weak, report: wins.map(t => a.clean.includes(t) ? b.report[a.clean.indexOf(t)] : c.report[a.left.indexOf(t)]) }; }
+  const dowels = {}, report = [], given = new Set(bodies.map(b => b.m)); let weak = 0; bodies = [...bodies];
+  if (bodies.length === 1 && wins.length > 1) {
+    const a = together(bodies[0].m, wins);
+    if (a && a.bodies) {
+      if (!dia) return { bodies: a.bodies, dowels, weak, report: a.report };
+      const holes = [], src = bodies[0].m; // all the holes are drilled in one go
+      for (const b of a.bodies.slice(1)) { const t = b.win, f = frame(t.q, t.n, t.u), g = connect(src, b.m, t, f, CS.square([t.w, t.h], true), dia, cuts, all); weak += g.weak; for (const k of g.names) dowels[k] = (dowels[k] || 0) + 1; if (g.holes) holes.push(g.holes); }
+      const drill = holes.length && MF.union(holes); return { bodies: drill ? a.bodies.map(b => ({ ...b, m: fresh(b.m.subtract(drill)) })) : a.bodies, dowels, weak, report: a.report };
+    }
+    if (a && a.clean.length > 1) { const o = { dia, cuts, all }, b = detachAll(bodies, a.clean, o), c = detachAll(b.bodies, a.left, o); for (const x of [b, c]) for (const [k, n] of Object.entries(x.dowels)) dowels[k] = (dowels[k] || 0) + n; return { bodies: c.bodies, dowels, weak: b.weak + c.weak, report: wins.map(t => a.clean.includes(t) ? b.report[a.clean.indexOf(t)] : c.report[a.left.indexOf(t)]) }; }
   }
   for (const t of wins) {
     const found = []; let state = 'empty', length = 0;
     bodies = bodies.map(b => {
-      const d = detach(b.m, t, dia, cuts, all); if (state === 'empty') state = d.state; if (d.state !== 'ok') return b;
+      const d = detach(b.m, t, dia, cuts, all); if (d.state === 'ok' && !given.has(b.m)) free(b.m); if (state === 'empty') state = d.state; if (d.state !== 'ok') return b; // replaced: no need to keep it until the end
       state = 'ok'; length = Math.max(length, d.length); weak += d.weak; for (const [k, n] of Object.entries(d.dowels)) dowels[k] = (dowels[k] || 0) + n;
       found.push(...d.pieces.map(p => ({ m: p.piece, into: p.into, n: t.n, q: t.q }))); return { ...b, m: d.rest };
     });

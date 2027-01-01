@@ -2,7 +2,7 @@
 // on the way: detail far below what the nozzle can print is removed before any cutting.
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 
-export const LIMIT = 1.5e6; // triangles kept for the 3D view, the cuts and the .3mf
+export const LIMIT = 9e5; // triangles kept for the 3D view, the cuts and the .3mf; the 3D engine needs up to 2 kB for each
 const CHUNK = 2e6, COMPACT = 6e6;
 
 // Merge points with exactly the same coordinates (open-addressing hash on the float bits).
