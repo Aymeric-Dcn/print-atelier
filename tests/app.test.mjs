@@ -45,5 +45,10 @@ test('full path from artwork to .3mf', { timeout: 120000 }, async () => {
     assert.ok(existsSync(file) && statSync(file).size > 50000); assert.deepEqual(errors, []);
     // Closed and reopened, the work is still there.
     await app.close(); app = await start(); const q = await app.firstWindow(); await q.waitForSelector('#pieces li', { state: 'attached', timeout: 60000 }); assert.equal(await q.inputValue('#s-walls'), '4'); assert.equal(await q.locator('#wins .win').count(), found);
+    // The 3D engine dies during a cut: the app restarts by itself, and cutting works again.
+    await q.waitForSelector('#busy', { state: 'hidden' }); await q.waitForTimeout(1500); await q.click('[data-tab=cut]'); if (await q.isVisible('#cutres')) await q.click('#docut'); await q.waitForTimeout(1500);
+    await q.evaluate(() => { window.__old = true; let n = 0; Object.defineProperty(document.getElementById('dowel'), 'value', { get() { if (document.getElementById('busy').hidden || n++) return '8'; throw new WebAssembly.RuntimeError('Aborted()'); } }); });
+    await q.click('#docut'); await q.waitForFunction(() => !window.__old && document.querySelector('#wins .win') && document.getElementById('busy').hidden, null, { timeout: 30000 });
+    assert.equal(await q.locator('#wins .win').count(), found); await q.click('#docut'); await q.waitForSelector('#cutres', { state: 'visible' });
   } finally { await app.close(); }
 });

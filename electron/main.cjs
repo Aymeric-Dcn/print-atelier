@@ -12,7 +12,7 @@ function createWindow() {
   });
   win.removeMenu();
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.webContents.on('will-navigate', e => { if (e.url !== win.webContents.getURL()) e.preventDefault(); }); // reloading itself is allowed: the app does it after running out of memory
   win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
 }
 
