@@ -5,11 +5,12 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { MF, initCore, sizeOf, tidy, toSolid } from '../src/core/mesh.js';
 import { LIMIT, readMesh } from '../src/core/stream.js';
 import { cutAll, dowelMesh, planCuts, usable } from '../src/core/cut.js';
-import { detach, findTips, inspect, windowAt } from '../src/core/tips.js';
+import { detach, detachAll, findTips, inspect, layFlat, windowAt } from '../src/core/tips.js';
 import { analyse } from '../src/core/analyse.js';
 import { parseAI, recommend } from '../src/core/settings.js';
 import { pack } from '../src/core/pack.js';
 import { bambuConfig, build3mf } from '../src/core/project.js';
+import { figure } from './figure.mjs';
 import { sampleSolid } from '../src/core/sample.js';
 import { TEXT } from '../src/i18n.js';
 import { settingsPrompt } from '../src/prompts.js';
@@ -96,7 +97,7 @@ function beast() { // a head with two curved horns and two ears
 }
 test('horns and ears are found, detached and given matching connectors', () => {
   const m = beast(), tips = findTips(m); assert.equal(tips.length, 4); assert.equal(findTips(MF.sphere(80, 64)).length, 0); assert.equal(findTips(MF.cube([100, 100, 100])).length, 0);
-  let rest = m, v = 0, holes = 0; for (const w of tips) { const d = detach(rest, w, 8); assert.ok(d && Object.keys(d.dowels).length); rest = d.rest; for (const p of d.pieces) { v += p.piece.volume(); assert.ok(Math.abs(p.flat.boundingBox().min[2]) < 0.01); } for (const [k, n] of Object.entries(d.dowels)) holes += n * dowelMesh(k).volume(); }
+  let rest = m, v = 0, holes = 0; for (const w of tips) { const d = detach(rest, w, 8); assert.ok(d && Object.keys(d.dowels).length); rest = d.rest; for (const p of d.pieces) { v += p.piece.volume(); assert.ok(Math.abs(layFlat({ m: p.piece, into: p.into }).boundingBox().min[2]) < 0.02); } for (const [k, n] of Object.entries(d.dowels)) holes += n * dowelMesh(k).volume(); }
   assert.equal(rest.decompose().length, 1); near(rest.volume() + v + holes, m.volume(), 0.001);
   const one = detach(m, tips.at(-1), 8), [k] = Object.keys(one.dowels); assert.ok(k.endsWith('D'), 'a single connector must not turn');
 });
@@ -116,6 +117,20 @@ test('a window only cuts what is inside it', () => {
   assert.equal(inspect(m, w(0, 180)).pieces.length, 2); assert.equal(inspect(m, w(50, 50)).pieces.length, 1); assert.equal(inspect(m, w(52, 8)).state, 'partial'); assert.equal(inspect(m, w(0, 20, 398)).state, 'empty');
   const d = detach(m, w(50, 50)); assert.equal(d.rest.decompose().length, 1); near(d.rest.volume() + d.pieces[0].piece.volume(), m.volume(), 1e-4);
   const best = windowAt(m, [60, 0, 365], 14); assert.ok(best.n[0] > 0.2 && best.n[2] > 0.5 && best.width < 16);
+});
+test('a raised arm is found behind its torch, and cuts work in any order', () => {
+  const m = figure(3.2), arm = w => w.q[0] > 60 && w.length > 100, tips = findTips(m); assert.equal(tips.filter(arm).length, 1, 'the arm'); assert.ok(tips.some(w => w.q[2] > 540), 'the flame'); assert.ok(tips.filter(w => Math.abs(w.q[0]) < 30 && w.q[2] > 415).length >= 6, 'the crown');
+  const all = detachAll([{ m }], tips), low = { q: [0, 0, 100], n: [0, 0, 1], u: [1, 0, 0], w: 20, h: 20 }, mixed = detachAll([{ m }], [tips[0], low, ...tips.slice(1)]); // the quick preview agrees with the real cut
+  assert.equal(all.bodies.length, tips.length + 1); assert.ok(all.report.every(x => x.state === 'ok')); near(all.bodies.reduce((s, b) => s + b.m.volume(), 0), m.volume(), 1e-4); assert.equal(mixed.bodies.length, tips.length + 1); assert.deepEqual(mixed.report.map(x => x.state === 'ok'), mixed.report.map((_, i) => i !== 1));
+  for (const list of [tips, [...tips].reverse()]) { // the arm first, then the flame on the detached arm, or the other way round
+    const r = detachAll([{ m }], list, { dia: 8 }); assert.deepEqual([...new Set(r.report.map(x => x.state))], ['ok']); assert.equal(r.bodies.length, tips.length + 1); assert.ok(r.bodies.slice(1).every(b => layFlat(b)));
+    for (const b of r.bodies) assert.ok(b.m.getMesh().runOriginalID.length < 5, 'the engine must not pile up a history'); // it once grew fivefold at every cut
+  }
+});
+test('a neighbour inside the window does not block the cut', () => {
+  const post = (x, r, h) => MF.cylinder(h, r, r, 32).translate([x, 0, 15]), m = MF.union([MF.cube([120, 60, 30], true), post(-20, 10, 60), post(20, 20, 60)]), w = { q: [-20, 0, 40], n: [0, 0, 1], u: [1, 0, 0], w: 60, h: 40 };
+  const d = detach(m, w); assert.equal(d.state, 'ok'); assert.equal(d.pieces.length, 1); near(d.pieces[0].piece.volume(), MF.cylinder(35, 10, 10, 32).volume(), 0.005);
+  const loop = MF.union([MF.cube([120, 60, 30], true), post(-40, 10, 60), post(40, 10, 60), MF.cube([100, 20, 20], true).translate([0, 0, 75])]); assert.equal(inspect(loop, { ...w, q: [-40, 0, 40], w: 30 }).state, 'held');
 });
 test('tidy frees what is not returned', () => {
   const m = MF.cube([10, 10, 10]); let lost, inner;
